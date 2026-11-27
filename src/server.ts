@@ -1,0 +1,111 @@
+// HTTP front end. Zero dependencies (node:http).
+//
+//   GET /healthz
+//   GET /v1/entry/:ticker            ?history=1   include the ~2-year per-ticker replay
+//                                    ?as_of=YYYY-MM-DD   judge that day's close instead of the latest trade
+//   GET /v1/entry?tickers=A,B,C      up to MAX_BATCH tickers, same query flags
+//
+// Auth: when ENTRY_GATE_API_KEY is set every /v1 route needs "Authorization: Bearer <key>".
+// Responses are cached per (ticker, flags) for ENTRY_GATE_CACHE_TTL_S seconds (default 60).
+import * as http from "node:http";
+import { timingSafeEqual } from "node:crypto";
+import { AlpacaData, MarketDataError, type MarketData } from "./market-data.ts";
+import { PARAMS_VERSION } from "./premium.ts";
+import { isMain } from "./is-main.ts";
+import { InputError, snapshot, type Snapshot, type SnapshotOptions } from "./service.ts";
+
+export const MAX_BATCH = 25;
+
+export interface AppOptions {
+  apiKey?: string;
+  cacheTtlMs?: number;
+  now?: () => number;
+}
+
+type Handler = (req: http.IncomingMessage, res: http.ServerResponse) => void;
+
+export function createHandler(md: MarketData, opts: AppOptions = {}): Handler {
+  const ttl = opts.cacheTtlMs ?? 60_000;
+  const now = opts.now ?? Date.now;
+  const cache = new Map<string, { exp: number; value: Promise<Snapshot> }>();
+
+  const cached = (ticker: string, so: SnapshotOptions): Promise<Snapshot> => {
+    const k = `${ticker.toUpperCase()}|${so.history ? 1 : 0}|${so.asOf ?? ""}`;
+    const hit = cache.get(k);
+    if (hit && hit.exp > now()) return hit.value;
+    const value = snapshot(md, ticker, so);
+    cache.set(k, { exp: now() + ttl, value });
+    value.catch(() => cache.delete(k)); // never cache a failure
+    if (cache.size > 2000) for (const [kk, v] of cache) if (v.exp <= now()) cache.delete(kk);
+    return value;
+  };
+
+  return (req, res) => {
+    const send = (status: number, body: unknown) => {
+      res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
+      res.end(JSON.stringify(body));
+    };
+    const url = new URL(req.url ?? "/", "http://localhost");
+    if (req.method !== "GET") return send(405, { error: "method not allowed" });
+    if (url.pathname === "/healthz") return send(200, { ok: true, params_version: PARAMS_VERSION });
+    if (!url.pathname.startsWith("/v1/")) return send(404, { error: "not found" });
+    if (opts.apiKey && !bearerOk(req.headers.authorization, opts.apiKey)) return send(401, { error: "unauthorized" });
+
+    const so: SnapshotOptions = {
+      history: ["1", "true"].includes(url.searchParams.get("history") ?? ""),
+      asOf: url.searchParams.get("as_of") ?? undefined,
+    };
+    const one = url.pathname.match(/^\/v1\/entry\/([^/]+)$/);
+    if (one) {
+      cached(decodeURIComponent(one[1]), so).then((s) => send(200, s), (e) => sendError(send, e));
+      return;
+    }
+    if (url.pathname === "/v1/entry") {
+      const tickers = (url.searchParams.get("tickers") ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+      if (tickers.length === 0) return send(400, { error: "tickers query parameter required, e.g. ?tickers=NVDA,AAPL" });
+      if (tickers.length > MAX_BATCH) return send(400, { error: `at most ${MAX_BATCH} tickers per request` });
+      Promise.allSettled(tickers.map((t) => cached(t, so))).then((rs) => {
+        const results: Snapshot[] = [];
+        const errors: { ticker: string; error: string }[] = [];
+        rs.forEach((r, i) => (r.status === "fulfilled" ? results.push(r.value) : errors.push({ ticker: tickers[i], error: String(r.reason?.message ?? r.reason) })));
+        send(200, { results, errors });
+      });
+      return;
+    }
+    send(404, { error: "not found" });
+  };
+}
+
+function bearerOk(header: string | undefined, key: string): boolean {
+  const m = header?.match(/^Bearer (.+)$/);
+  if (!m) return false;
+  const a = Buffer.from(m[1]);
+  const b = Buffer.from(key);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+function sendError(send: (s: number, b: unknown) => void, e: any) {
+  if (e instanceof InputError) return send(400, { error: e.message });
+  if (e instanceof MarketDataError) {
+    // Alpaca answers an unknown symbol with 4xx; anything else upstream is a gateway problem.
+    return send(e.status === 404 || e.status === 422 || e.status === 400 ? 404 : 502, { error: e.message });
+  }
+  if (/need at least \d+ completed daily bars/.test(e?.message ?? "")) return send(422, { error: e.message });
+  send(500, { error: String(e?.message ?? e) });
+}
+
+export function main() {
+  try {
+    process.loadEnvFile(new URL("../.env", import.meta.url));
+  } catch (err: any) {
+    if (err?.code !== "ENOENT") throw err;
+  }
+  const port = Number(process.env.PORT || 8787);
+  const handler = createHandler(AlpacaData.fromEnv(), {
+    apiKey: process.env.ENTRY_GATE_API_KEY || undefined,
+    cacheTtlMs: Number(process.env.ENTRY_GATE_CACHE_TTL_S || 60) * 1000,
+  });
+  http.createServer(handler).listen(port, () => console.log(JSON.stringify({ listening: port, params_version: PARAMS_VERSION })));
+}
+
+if (isMain(import.meta.url)) main();
