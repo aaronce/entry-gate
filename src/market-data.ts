@@ -8,10 +8,26 @@ export interface LatestTrade {
   t: string;
 }
 
+/** Top of book (the NBBO, or IEX's own book on the free feed). Sizes are in round lots as Alpaca reports them. */
+export interface LatestQuote {
+  bid: number;
+  ask: number;
+  bidSize: number;
+  askSize: number;
+  /** ISO timestamp of the quote. */
+  t: string;
+}
+
+export type IntradayFrame = "5Min" | "1Hour";
+
 export interface MarketData {
   /** Daily bars, ascending, covering roughly the last `sessions` sessions (may include today's partial bar). */
   dailyBars(symbol: string, sessions: number): Promise<Bar[]>;
   latestTrade(symbol: string): Promise<LatestTrade | null>;
+  /** Intraday bars, ascending, from `startIso` to now. Optional: only the opt-in `extras` block needs them. */
+  intradayBars?(symbol: string, frame: IntradayFrame, startIso: string): Promise<Bar[]>;
+  /** Latest top-of-book quote. Optional, same reason. */
+  latestQuote?(symbol: string): Promise<LatestQuote | null>;
 }
 
 const DATA_URL = "https://data.alpaca.markets";
@@ -126,6 +142,26 @@ export class AlpacaData implements MarketData {
     const tr = j.trade;
     return tr && tr.p > 0 ? { price: tr.p, t: tr.t } : null;
   }
+
+  async intradayBars(symbol: string, frame: IntradayFrame, startIso: string): Promise<Bar[]> {
+    const bars: Bar[] = [];
+    let pageToken: string | undefined;
+    do {
+      const params: Record<string, string> = { timeframe: frame, start: startIso, adjustment: "all", feed: this.o.feed, limit: "10000" };
+      if (pageToken) params.page_token = pageToken;
+      const j = await this.get(`/v2/stocks/${encodeURIComponent(symbol)}/bars`, params);
+      for (const b of j.bars ?? []) bars.push({ t: b.t, o: b.o, h: b.h, l: b.l, c: b.c, v: b.v });
+      pageToken = j.next_page_token || undefined;
+    } while (pageToken);
+    return bars;
+  }
+
+  async latestQuote(symbol: string): Promise<LatestQuote | null> {
+    const j = await this.get(`/v2/stocks/${encodeURIComponent(symbol)}/quotes/latest`, { feed: this.o.feed });
+    const q = j.quote;
+    if (!q) return null;
+    return { bid: Number(q.bp), ask: Number(q.ap), bidSize: Number(q.bs), askSize: Number(q.as), t: q.t };
+  }
 }
 
 export class MarketDataError extends Error {
@@ -177,6 +213,18 @@ export class CachedMarketData implements MarketData {
 
   latestTrade(symbol: string): Promise<LatestTrade | null> {
     return this.memo(`trade|${symbol}`, () => this.inner.latestTrade(symbol));
+  }
+
+  intradayBars(symbol: string, frame: IntradayFrame, startIso: string): Promise<Bar[]> {
+    const inner = this.inner.intradayBars;
+    if (!inner) return Promise.reject(new Error("intraday bars not supported by this data source"));
+    return this.memo(`intra|${symbol}|${frame}|${startIso.slice(0, 10)}`, () => inner.call(this.inner, symbol, frame, startIso));
+  }
+
+  latestQuote(symbol: string): Promise<LatestQuote | null> {
+    const inner = this.inner.latestQuote;
+    if (!inner) return Promise.reject(new Error("quotes not supported by this data source"));
+    return this.memo(`quote|${symbol}`, () => inner.call(this.inner, symbol));
   }
 }
 

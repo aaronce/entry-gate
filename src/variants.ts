@@ -23,6 +23,7 @@ export const VARIANTS_TRIED: readonly Variant[] = [
   { id: "s-d-diagnostics", date: "2026-11-29", note: "S-D: placebo decomposition (3 parts), Fama-MacBeth (2 models), horizon split (3 horizons) and a 3x3 double sort", arms: 8 },
   { id: "s-c-delay", date: "2026-11-29", note: "S-C: option (c). Delays d1/d3/d5/d10 vs d0 on the top sector-net-burst decile with placebo deciles 2-9; headline d5-d0; plus 8 descriptive splits", arms: 12 },
   { id: "s-e-entry", date: "2026-11-29", note: "S-E: entry mechanics of a caller's order rule on a proxy population. Arms A, B, C (3 depths x 3 windows x chase/skip = 18), D; headline B-A at 60 sessions; plus VIX-tercile and news-proxy splits", arms: 28 },
+  { id: "extras-descriptive", date: "2026-11-29", note: "opt-in descriptive extras (multi-timeframe EMA/SMA/RSI, volume pressure and profile, top of book); never scored, no hypothesis", arms: 0 },
 ];
 
 /** Untouched test period: replays report it separately; nothing may be tuned on it (design.md §7). */

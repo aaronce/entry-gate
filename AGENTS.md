@@ -16,7 +16,7 @@ Entry-premium indicator service. Read `README.md` (usage) and `docs/design.md` (
 7. **Register variants first.** Add a row to `VARIANTS_TRIED` in `src/variants.ts` before replaying or shadow-logging
    any new variant (params or evaluation). Never remove a row: the promotion hurdle counts them. Never tune anything on
    data dated `TEST_FROM` or later.
-8. **Context is descriptive.** Nothing in `src/context.ts` may feed the score, the verdict or the entry zone.
+8. **Context is descriptive.** Nothing in `src/context.ts` or `src/extras.ts` may feed the score, the verdict or the entry zone.
 
 ## Commands
 

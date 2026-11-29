@@ -135,3 +135,22 @@ describe("server", () => {
     }
   });
 });
+
+describe("include query", () => {
+  it("rejects an unknown include word with 400 and returns extras when asked", async () => {
+    const closes = walk(320, 11, 100);
+    const bars = barsFromCloses(closes, "2025-06-02");
+    const md = new FakeData({ NVDA: bars });
+    const { base, close } = await serve(md);
+    try {
+      const bad = await fetch(`${base}/v1/entry/NVDA?include=nope`);
+      expect(bad.status).toBe(400);
+      const ok: any = await (await fetch(`${base}/v1/entry/NVDA?include=timeframes`)).json();
+      expect(ok.extras.requested).toEqual(["timeframes"]);
+      const plain: any = await (await fetch(`${base}/v1/entry/NVDA`)).json();
+      expect(plain.extras).toBeUndefined();
+    } finally {
+      close();
+    }
+  });
+});

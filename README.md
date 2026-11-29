@@ -36,7 +36,7 @@ Requires Node ≥ 22.18. Node runs the `.ts` files directly, and there are no ru
 | Route | |
 |---|---|
 | `GET /healthz` | always open |
-| `GET /v1/entry/:ticker` | `?history=1` adds the per-ticker replay; `?as_of=YYYY-MM-DD` judges that close; `?sector_etf=XLK` and `?earnings=YYYY-MM-DD[:bmo\|amc]` fill the shadow-only `context` block |
+| `GET /v1/entry/:ticker` | `?history=1` adds the per-ticker replay; `?as_of=YYYY-MM-DD` judges that close; `?sector_etf=XLK` and `?earnings=YYYY-MM-DD[:bmo\|amc]` fill the shadow-only `context` block; `?include=timeframes,flow,book` (or `all`) adds the opt-in `extras` block |
 | `GET /v1/entry?tickers=A,B,C` | up to 25 per request; `{results, errors}`; `sector_etfs=` and `earnings=` are comma lists aligned with `tickers` |
 | `POST /v1/shadow/score` | body `{"lines":[…]}`: scores a shadow log the caller keeps (same lines `record` writes); stateless |
 
@@ -113,6 +113,21 @@ How to read it:
 - **`context`.** Descriptive only, never an input to the score. It carries the 5-day return net of SPY and of the sector
   ETF, the largest one-day move and opening gap, the volume ratio, and the earnings reaction when `earnings=` is given.
   `mad` is the 21-day over 200-day average of closes.
+
+### Opt-in extras: timeframes, volume pressure, top of book
+
+`?include=timeframes,flow,book` (CLI: `--include`) adds a descriptive `extras` block. Without it the payload is exactly as
+above. Like `context`, it never feeds the score, the verdict or the entry zone.
+
+| Part | What you get |
+|---|---|
+| `timeframes` | `extras.multi_timeframe` for `1Hour`, `1Day`, `1Week`, `1Month`: EMA20, EMA50, SMA50, SMA200, Wilder RSI14, the price's percent distance from EMA20, SMA50 and SMA200, and a `ma_stack` (EMA20 > SMA50 > SMA200 is bullish). The in-progress bar's close is the judged price. Weekly and monthly bars are built from the daily bars (Monday-start weeks, calendar months). A value is `null`, with a note, when the data source has too little history (the free IEX feed starts around 2016, so the monthly SMA200 is `null`). |
+| `flow` | `extras.flow`: up and down volume and `net_pct` for today (5-minute bars), the last 5 sessions, and the last 20 daily bars, plus a money-flow percentage and a `lean` (up, down, balanced past ±10). `extras.volume_profile`: where the last 5 sessions' volume traded relative to the price: the point of control, a 70% value area, the share of volume above and below the price, and the heaviest level on each side. This is traded volume, not resting orders. |
+| `book` | `extras.book`: best bid and ask, their sizes (round lots), spread, size imbalance, microprice, and a `lean` (bid, ask, balanced past ±0.2). **Top of book only.** Alpaca provides no depth of book for US stocks (only crypto has it), so "where the orders are sitting" beyond the best bid and ask cannot be answered from this data. On the free IEX feed the quote is IEX's own book, a few percent of US volume. |
+
+`1Hour`, `flow.today`, `flow.last_5_sessions`, `volume_profile` and `book` are live-only: with `as_of` they are skipped and a
+note says so. One part failing adds a note and never fails the response. `?include=` costs extra data requests per ticker
+(up to four), so leave it off for batch calls that only want the verdict.
 
 > **Not for trading decisions.** The registered studies found no detectable entry-timing value in the verdict once a
 > placebo is subtracted, and the pre-registered rule retires it: see
@@ -192,7 +207,8 @@ src/indicators.ts   SMA / EMA / Wilder RSI / Wilder ATR (pandas semantics, as ri
 src/premium.ts      the indicator: anchors, score, verdict, fair ceiling, entry zone
 src/replay.ts       counterfactual scorer + historical replay + summary stats
 src/service.ts      snapshot(): picks the judged price and the completed bars
-src/market-data.ts  Alpaca data API client (bars, latest trade)
+src/extras.ts       opt-in descriptive blocks: multi-timeframe indicators, volume pressure and profile, top of book
+src/market-data.ts  Alpaca data API client (daily and intraday bars, latest trade, latest quote)
 src/shadow.ts       record / report over data/entry-shadow.jsonl
 src/server.ts       HTTP API
 src/cli.ts          CLI

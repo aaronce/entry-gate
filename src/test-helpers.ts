@@ -1,6 +1,6 @@
 // Synthetic bars and a fake MarketData for tests. Not imported by runtime code.
 import type { Bar } from "./indicators.ts";
-import type { LatestTrade, MarketData } from "./market-data.ts";
+import type { IntradayFrame, LatestQuote, LatestTrade, MarketData } from "./market-data.ts";
 
 /** Deterministic PRNG (mulberry32). */
 export function rng(seed: number) {
@@ -60,9 +60,18 @@ export class FakeData implements MarketData {
   calls = { bars: 0, trade: 0 };
   private readonly bars: Record<string, Bar[]>;
   private readonly trades: Record<string, LatestTrade | null>;
+  /** Optional intraday bars keyed `SYMBOL|frame`, and quotes keyed by symbol. */
+  intraday: Record<string, Bar[]> = {};
+  quotes: Record<string, LatestQuote | null> = {};
   constructor(bars: Record<string, Bar[]>, trades: Record<string, LatestTrade | null> = {}) {
     this.bars = bars;
     this.trades = trades;
+  }
+  async intradayBars(symbol: string, frame: IntradayFrame, _startIso: string): Promise<Bar[]> {
+    return this.intraday[`${symbol}|${frame}`] ?? [];
+  }
+  async latestQuote(symbol: string): Promise<LatestQuote | null> {
+    return this.quotes[symbol] ?? null;
   }
   async dailyBars(symbol: string, _sessions: number): Promise<Bar[]> {
     this.calls.bars++;

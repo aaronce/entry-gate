@@ -4,6 +4,8 @@
 //   GET /v1/entry/:ticker            ?history=1   include the ~2-year per-ticker replay
 //                                    ?as_of=YYYY-MM-DD   judge that day's close instead of the latest trade
 //                                    ?sector_etf=XLK   ?earnings=YYYY-MM-DD[:bmo|amc]   shadow-only context inputs
+//                                    ?include=timeframes,flow,book|all   opt-in descriptive extras (extras.ts); live-only parts
+//                                    are skipped with as_of
 //   GET /v1/entry?tickers=A,B,C      up to MAX_BATCH tickers, same query flags; sector_etfs= and earnings= are
 //                                    comma lists aligned with tickers (blank entries allowed)
 //   POST /v1/shadow/score            body {"lines":[...]}: score a caller-kept shadow log (stateless; see shadow.ts)
@@ -14,6 +16,7 @@ import * as http from "node:http";
 import { timingSafeEqual } from "node:crypto";
 import { AlpacaData, CachedMarketData, MarketDataError, type MarketData } from "./market-data.ts";
 import { PARAMS_VERSION } from "./premium.ts";
+import { parseInclude } from "./extras.ts";
 import { isMain } from "./is-main.ts";
 import { InputError, parseEarnings, snapshot, type Snapshot, type SnapshotOptions } from "./service.ts";
 import { parseScoreLines, reportLines } from "./shadow.ts";
@@ -38,7 +41,7 @@ export function createHandler(rawMd: MarketData, opts: AppOptions = {}): Handler
   const cache = new Map<string, { exp: number; value: Promise<Snapshot> }>();
 
   const cached = (ticker: string, so: SnapshotOptions): Promise<Snapshot> => {
-    const k = `${ticker.toUpperCase()}|${so.history ? 1 : 0}|${so.asOf ?? ""}|${so.sectorEtf ?? ""}|${so.earnings ? `${so.earnings.date}:${so.earnings.hour ?? ""}` : ""}`;
+    const k = `${ticker.toUpperCase()}|${so.history ? 1 : 0}|${so.asOf ?? ""}|${so.sectorEtf ?? ""}|${so.earnings ? `${so.earnings.date}:${so.earnings.hour ?? ""}` : ""}|${so.include ? [...so.include].sort().join("+") : ""}`;
     const hit = cache.get(k);
     if (hit && hit.exp > now()) return hit.value;
     const value = snapshot(md, ticker, so);
@@ -66,9 +69,16 @@ export function createHandler(rawMd: MarketData, opts: AppOptions = {}): Handler
     }
     if (req.method !== "GET") return send(405, { error: "method not allowed" });
 
+    let include: SnapshotOptions["include"];
+    try {
+      include = parseInclude(url.searchParams.get("include"));
+    } catch (e) {
+      return sendError(send, new InputError(String((e as Error).message)));
+    }
     const so: SnapshotOptions = {
       history: ["1", "true"].includes(url.searchParams.get("history") ?? ""),
       asOf: url.searchParams.get("as_of") ?? undefined,
+      include,
     };
     const one = url.pathname.match(/^\/v1\/entry\/([^/]+)$/);
     if (one) {

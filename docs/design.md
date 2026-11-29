@@ -251,8 +251,23 @@ Each snapshot carries a `context` block (`src/context.ts`) that is **never an in
 The client adds the VIX close. Together these let the shadow log isolate the news, residual, VIX, turnover and spike
 cases from §2.
 
+### Opt-in extras (2026-11-29, `src/extras.ts`)
+
+`?include=timeframes,flow,book` adds an `extras` block, also descriptive and never an input (AGENTS.md rule 8), registered
+in `VARIANTS_TRIED` as `extras-descriptive` with zero arms because it states no hypothesis:
+- `timeframes`: EMA20/EMA50/SMA50/SMA200/RSI14 on 1Hour, 1Day, 1Week and 1Month. The in-progress bar's close is the judged
+  price (the same convention as §3). Weekly and monthly bars are aggregated from daily bars; monthly SMA200 needs 200
+  months and is `null` on the IEX feed's history.
+- `flow`: up and down volume by bar direction (5-minute bars: close above open; daily: close above prior close), a
+  money-flow percentage, and a volume-at-price profile (point of control, 70% value area, volume above and below the
+  price). These describe what has traded, not what is resting.
+- `book`: the best bid and ask and their sizes. Alpaca has no depth of book for US stocks (crypto only), so resting
+  orders beyond the top of the book are not available from this data source. On the IEX feed the quote is IEX's own book.
+
+None of these has been tested for any link to later returns. Read them as context, not as signals.
+
 Still missing:
-- No intraday bars. ATR and the anchors are daily; only the price is live.
+- Intraday bars feed only the opt-in `extras`. ATR and the anchors are daily; only the price is live.
 - Volume is from the configured feed. The free IEX feed is a small slice of consolidated volume, so only the ratio is
   comparable across stocks, not true turnover.
 - No earnings dates of its own. The caller supplies them.

@@ -1,6 +1,6 @@
 // CLI (JSON in, JSON out; on failure {"error": "..."} and exit 1).
 //
-//   node src/cli.ts snapshot NVDA [AAPL ...] [--history] [--as-of YYYY-MM-DD]
+//   node src/cli.ts snapshot NVDA [AAPL ...] [--history] [--as-of YYYY-MM-DD] [--include timeframes,flow,book|all]
 //   node src/cli.ts record '{"as_of":"2026-11-27","tickers":["NVDA",{"ticker":"AAPL","bought":true}]}'
 //   node src/cli.ts report
 //   node src/cli.ts replay [TICKER ...] [--years 9] [--every 5] [--membership sp500.csv] [--sectors members.json]
@@ -21,6 +21,7 @@ import { spyIndexOf } from "./contiguity.ts";
 import { parseRecordInput, record, report } from "./shadow.ts";
 import { normaliseTicker, snapshot } from "./service.ts";
 import { isMain } from "./is-main.ts";
+import { parseInclude } from "./extras.ts";
 
 function loadEnv() {
   try {
@@ -44,7 +45,7 @@ function flags(argv: string[]) {
   return { pos, f };
 }
 
-const USAGE = "Usage: cli.ts snapshot TICKER... [--history] [--as-of YYYY-MM-DD] | record '<json>' | report | study [TICKER...] [--years N] [--membership CSV] [--sectors JSON] [--test-from DATE] [--cap-bps N] | replay [TICKER...] [--years N] [--every N] [--membership CSV] [--sectors JSON] [--test-from DATE] [--fill-through-bps N] [--no-vix]";
+const USAGE = "Usage: cli.ts snapshot TICKER... [--history] [--as-of YYYY-MM-DD] [--include timeframes,flow,book|all] | record '<json>' | report | study [TICKER...] [--years N] [--membership CSV] [--sectors JSON] [--test-from DATE] [--cap-bps N] | replay [TICKER...] [--years N] [--every N] [--membership CSV] [--sectors JSON] [--test-from DATE] [--fill-through-bps N] [--no-vix]";
 
 export async function main(argv = process.argv.slice(2)) {
   loadEnv();
@@ -56,7 +57,8 @@ export async function main(argv = process.argv.slice(2)) {
     if (pos.length === 0) throw new Error(USAGE);
     const asOf = typeof f["as-of"] === "string" ? f["as-of"] : undefined;
     const out = [];
-    for (const t of pos) out.push(await snapshot(md, t, { history: f.history === true, asOf }));
+    const include = parseInclude(typeof f.include === "string" ? f.include : undefined);
+    for (const t of pos) out.push(await snapshot(md, t, { history: f.history === true, asOf, include }));
     return print(out.length === 1 ? out[0] : out);
   }
   if (sub === "record") {
