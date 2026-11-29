@@ -175,6 +175,18 @@ horizons. Their remedy, rewriting the problem as non-overlapping, is what the bl
   The cell comes from the verified full-text evidence (Gutierrez & Kelley, Nagel, Da, Liu & Schaumburg). It is
   registered as variant `v1-p5-cell`.
 
+- **P6 (pre-registered 2026-11-29, after replay run #3 and before any placebo run):** the wait edge carries no timing
+  information beyond the placebo. The wait edge is the difference-in-differences: PREMIUM's wait edge minus a
+  **placebo** wait edge, both measured per calendar block and per day. P6 predicts that it is **≤ 0**.
+
+  **The placebo.** The same 20-session limit mechanics are applied to FAIR decisions. The limit sits k ATRs below the
+  price, for k ∈ {0.5, 1, 1.5, 2, 3, 4, 6}. The k values are weighted by the distribution of PREMIUM's own zone depths
+  in ATRs (each depth snapped to the nearest k).
+
+  **Why it exists.** Waiting money sits in SPY. In any period where SPY beats the average stock, every wait looks
+  good. Run #3's test period showed that (FAIR −158 bps vs SPY). **This control was motivated by the test data**, which
+  is why it is registered as its own variant (`v1-placebo-did`).
+
 Every summary reports whether the data agree with each one. Promotion needs the data to *overturn* P1 and P2.
 
 **Headline tests (2026-11-29, full-text follow-up).**
@@ -191,7 +203,9 @@ Every summary reports whether the data agree with each one. Promotion needs the 
 - **Deflated Sharpe ratio (Bailey & López de Prado 2014)** on the daily PREMIUM chase series. The number of trials is
   every registered variant × 2 verdicts × 2 fallbacks × 3 wait lengths. PBO is deferred until about 20 synchronous
   variants exist.
-- **Promotion** needs both the daily-series t and the block t to clear their hurdles, on train **and** test.
+- **Promotion** needs both the daily-series t and the block t to clear their hurdles, on train **and** test. Since P6
+  it also needs the **placebo difference-in-differences** daily t to clear the hurdle: an edge that is just SPY beating
+  the average stock does not count.
 - **Diagnostics only:**
   - `edge_chase` and `edge_skip` at horizons W+5, 40 and 60 sessions;
   - edges and fill timing split by fill week (1, 2, 3–4);
