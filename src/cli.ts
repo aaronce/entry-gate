@@ -16,7 +16,8 @@ import { PARAMS_VERSION } from "./premium.ts";
 import { DEFAULT_REPLAY, closesOf, replayTicker, splitSummary, type DecisionOutcome } from "./replay.ts";
 import { isMemberOn, parseMembershipCsv, parseSectorMap, tickersInWindow } from "./universe.ts";
 import { TEST_FROM } from "./variants.ts";
-import { analyzeStudy, sampleDatesOf, STATUS_QUO_CAP_BPS, studyTicker, type Rec } from "./study.ts";
+import { analyzeStudy, sampleDatesOf, STATUS_QUO_CAP_BPS, studyTickerDetailed, type Rec } from "./study.ts";
+import { spyIndexOf } from "./contiguity.ts";
 import { parseRecordInput, record, report } from "./shadow.ts";
 import { normaliseTicker, snapshot } from "./service.ts";
 import { isMain } from "./is-main.ts";
@@ -74,6 +75,7 @@ export async function main(argv = process.argv.slice(2)) {
     const spyBars = await md.dailyBars("SPY", sessions);
     if (spyBars.length === 0) throw new Error("no SPY bars");
     const spy = closesOf(spyBars);
+    const replaySpyIndex = spyIndexOf(spyBars);
     const windowFrom = day(spyBars[0]);
     const windowTo = day(spyBars[spyBars.length - 1]);
 
@@ -128,6 +130,7 @@ export async function main(argv = process.argv.slice(2)) {
         ticker: t,
         sector: await sectorCloses(sectorOf.get(t)),
         vix,
+        spyIndex: replaySpyIndex,
         isMember: spells ? (d) => isMemberOn(spells, t, d) : undefined,
       });
       if (o.length) coverage.replayed++;
@@ -171,7 +174,8 @@ export async function main(argv = process.argv.slice(2)) {
       return sectorCloses.get(etf)!;
     };
     const all: Rec[] = [];
-    const coverage = { requested: tickers.length, studied: 0, no_bars: [] as string[], too_short: [] as string[], errors: [] as string[] };
+    const coverage = { requested: tickers.length, studied: 0, no_bars: [] as string[], too_short: [] as string[], errors: [] as string[], dropped_gap: 0, tickers_with_gaps: [] as string[] };
+    const spyIndex = spyIndexOf(spyBars);
     const t0 = Date.now();
     for (const [i, t] of tickers.entries()) {
       if (i % 25 === 0 || i === tickers.length - 1) console.error(`[study] ${i}/${tickers.length} tickers, ${all.length} decisions, ${Math.round((Date.now() - t0) / 1000)}s`);
@@ -190,11 +194,13 @@ export async function main(argv = process.argv.slice(2)) {
         coverage.too_short.push(t);
         continue;
       }
-      const recs = studyTicker(t, bars, {
-        spy, sector: await sectorFor(sectorOf.get(t)), vix, sampleDates, capBps, testFrom,
+      const { recs, dropped_gap } = studyTickerDetailed(t, bars, {
+        spy, spyIndex, sector: await sectorFor(sectorOf.get(t)), vix, sampleDates, capBps, testFrom,
         isMember: spells ? (d) => isMemberOn(spells, t, d) : undefined,
       });
       if (recs.length) coverage.studied++;
+      coverage.dropped_gap += dropped_gap;
+      if (dropped_gap > 0) coverage.tickers_with_gaps.push(t);
       for (const r of recs) all.push(r);
     }
     console.error(`[study] ${tickers.length}/${tickers.length} tickers, ${all.length} decisions; analysing`);

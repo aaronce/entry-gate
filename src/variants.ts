@@ -18,6 +18,7 @@ export const VARIANTS_TRIED: readonly Variant[] = [
   { id: "v1-wait-5-10", date: "2026-11-29", note: "evaluation only: wait-length sensitivity at 5 and 10 sessions beside the 20-session default (full-text review: reversal lasts ~1-2 weeks)" },
   { id: "v1-p5-cell", date: "2026-11-29", note: "P5 conditional cell: top-decile run5_atr AND top-tercile VIX AND no news in 5 sessions AND sector-relative 5-day return > 0" },
   { id: "v1-placebo-did", date: "2026-11-29", note: "P6 placebo control: PREMIUM wait edge minus the same wait on FAIR decisions at matched ATR depth; motivated by run #3's test-period SPY drag" },
+  { id: "data-contiguity", date: "2026-11-29", note: "Amendment 2: drop decisions whose lookback or 60-session window is not contiguous on the SPY calendar (reused tickers); a data fix, applied to every arm, not a hypothesis", arms: 0 },
   { id: "s-a-context", date: "2026-11-29", note: "S-A: descriptive context fields (mad, ret21, ret_2_6m, dist_high_252, burst_net_atr, month_end, dollar volume); no hypothesis", arms: 0 },
   { id: "s-d-diagnostics", date: "2026-11-29", note: "S-D: placebo decomposition (3 parts), Fama-MacBeth (2 models), horizon split (3 horizons) and a 3x3 double sort", arms: 8 },
   { id: "s-c-delay", date: "2026-11-29", note: "S-C: option (c). Delays d1/d3/d5/d10 vs d0 on the top sector-net-burst decile with placebo deciles 2-9; headline d5-d0; plus 8 descriptive splits", arms: 12 },

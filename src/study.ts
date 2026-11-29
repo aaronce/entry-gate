@@ -10,6 +10,7 @@ import { COMPONENT_KEYS, epochBlock, nearestOnOrBefore, simulateWait, stat, type
 import { dailySeries, dailyStat, type DailyPath, type DailyStat } from "./calendar.ts";
 import { TEST_FROM, tHurdle, totalArms } from "./variants.ts";
 import { famaMacBeth, mean, quantile, type FmResult } from "./study-stats.ts";
+import { LOOKBACK_CHECK, contiguous } from "./contiguity.ts";
 
 export const H = 60;
 export const HOR = [3, 20, 60, 250] as const;
@@ -86,6 +87,8 @@ export interface StudyInputs {
   vix: Map<string, number> | null;
   isMember?: (date: string) => boolean;
   sampleDates: Set<string>;
+  /** Date -> SPY calendar index; decisions whose windows are not contiguous with it are dropped (contiguity.ts). */
+  spyIndex: Map<string, number>;
   /** The caller's status-quo cap above the close, in bps. Null = not supplied: arm A and the B-A headline are skipped. */
   capBps: number | null;
   params?: Params;
@@ -126,10 +129,15 @@ export function delayPath(bars: Bar[], t: number, Hn: number, n: number, spyR: (
 }
 
 export function studyTicker(ticker: string, bars: Bar[], inp: StudyInputs): Rec[] {
+  return studyTickerDetailed(ticker, bars, inp).recs;
+}
+
+export function studyTickerDetailed(ticker: string, bars: Bar[], inp: StudyInputs): { recs: Rec[]; dropped_gap: number } {
   const params = inp.params ?? DEFAULT_PARAMS;
   const testFrom = inp.testFrom ?? TEST_FROM;
   const dates = bars.map(day);
   const out: Rec[] = [];
+  let dropped_gap = 0;
   const at = (m: Closes, k: number) => m.get(dates[k]);
   const growth = (from: number, to: number) => {
     const a = at(inp.spy, from);
@@ -145,6 +153,10 @@ export function studyTicker(ticker: string, bars: Bar[], inp: StudyInputs): Rec[
     const date = dates[t];
     if (!inp.sampleDates.has(date)) continue;
     if (inp.isMember && !inp.isMember(date)) continue;
+    if (!contiguous(dates, t - Math.min(t, LOOKBACK_CHECK), t, inp.spyIndex) || !contiguous(dates, t, t + H, inp.spyIndex)) {
+      dropped_gap++;
+      continue;
+    }
     const completed = bars.slice(0, t);
     const a = computeAnchors(completed);
     const p = bars[t].c;
@@ -201,7 +213,7 @@ export function studyTicker(ticker: string, bars: Bar[], inp: StudyInputs): Rec[
       const L = arm.kind === "A" ? p * (1 + (inp.capBps as number) / 1e4) : arm.kind === "B" ? p : p - (arm.k as number) * a.atr14;
       HOR.forEach((h, hi) => {
         const e = t + h;
-        if (e >= bars.length || h < arm.W + 1) return;
+        if (e >= bars.length || h < arm.W + 1 || !contiguous(dates, t, e, inp.spyIndex)) return;
         const rN = bars[e].c / nowEntry - 1;
         const w = simulateWait(bars, t, L, arm.W, h, THROUGH_BPS, growth, rN, growth(t, e) - 1);
         armEdge[ai * HOR.length + hi] = arm.mode === "chase" ? w.edge_chase : w.edge_skip;
@@ -237,7 +249,7 @@ export function studyTicker(ticker: string, bars: Bar[], inp: StudyInputs): Rec[
       evt: 0, evtRaw: 0,
     });
   }
-  return out;
+  return { recs: out, dropped_gap };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

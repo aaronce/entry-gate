@@ -1,5 +1,6 @@
 import type { Bar } from "./indicators.ts";
 import { day } from "./indicators.ts";
+import { spyIndexOf } from "./contiguity.ts";
 import { closesOf, simulateWait } from "./replay.ts";
 import {
   ARMS, DELAYS, HOR, H, analyzeStudy, delayPath, entryArms, netBlocks, rankEvents, sampleDatesOf, studyTicker, waitPath,
@@ -104,7 +105,7 @@ describe("studyTicker and analyzeStudy on a synthetic universe", () => {
   const sampleDates = sampleDatesOf(spyBars);
   const recs: Rec[] = [];
   for (let i = 0; i < N; i++) {
-    recs.push(...studyTicker(`T${i}`, barsFromCloses(walk(len, i + 1, 100, 0.0005, 0.02), start), { spy, sector, vix, sampleDates, capBps: 150, testFrom: "2022-01-01" }));
+    recs.push(...studyTicker(`T${i}`, barsFromCloses(walk(len, i + 1, 100, 0.0005, 0.02), start), { spy, spyIndex: spyIndexOf(spyBars), sector, vix, sampleDates, capBps: 150, testFrom: "2022-01-01" }));
   }
 
   it("produces decisions on the shared dates with every field populated", () => {

@@ -344,6 +344,23 @@ does better. The caller's own details live with the caller; only the generic des
 - **Boundary rule for events.** The top group is `x >= p90`, the placebo group `p10 < x < p90`; the name exactly at
   `p10` belongs to neither.
 
+### Amendment 2: contiguity rule (written after study run 1, before its replacement run)
+- **What happened.** Study run 1 (commit f659289) produced a B - A daily series (6.8 bps/day) inconsistent with its
+  block result (15 bps per decision). A data-quality report then showed 61 of 252,136 decisions with one-day paths of
+  50% or more: **reused tickers** (CSRA, APC, FB, PARA, DD, ...), where the vendor serves an old company's bars joined to
+  a new company's years later, so "60 bars ahead" crosses a gap of years and picks up a fake jump (+274% for CSRA).
+- **What was read before this amendment.** Only the *train* section of run 1, plus its coverage. The test section was
+  not read, so this decision cannot have been influenced by test results.
+- **The rule.** A decision counts only if its lookback (up to 252 bars) and its forward 60-session window are
+  contiguous on the SPY calendar (`src/contiguity.ts`); horizon-specific returns (120/250 sessions, the 250-session arm
+  edges) need their own span to be contiguous. It applies to every arm, verdict and period alike.
+- **What it supersedes.** Study run 1, and the earlier replays (runs #3 and #4, `docs/replays/`), which used the same
+  index arithmetic. Their numbers are kept in the record but are not to be quoted; the replay and the study are
+  rerun with the rule.
+- **Remaining suspect prices.** Large one-day moves *inside* a contiguous series (a possible unadjusted split, a real
+  event) are **not** removed. They stay in the primary numbers and are listed in `data_quality`; no winsorising.
+  The digest flags their count.
+
 ### Option (b): retirement
 If S-C's headline fails in both periods, retire the verdict (set `ENTRY_PREMIUM_DISABLED=1`, stop developing the
 score). The service and the descriptive context fields stay, as a record of how stretched S&P 500 names behave.

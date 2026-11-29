@@ -2,6 +2,7 @@ import { closesOf } from "./replay.ts";
 import { analyzeStudy, sampleDatesOf, studyTicker, type Rec } from "./study.ts";
 import { decide, studyMarkdown } from "./study-report.ts";
 import { day } from "./indicators.ts";
+import { spyIndexOf } from "./contiguity.ts";
 import { barsFromCloses, walk } from "./test-helpers.ts";
 
 describe("study digest", () => {
@@ -12,7 +13,7 @@ describe("study digest", () => {
   const vix = new Map(spyBars.map((b, i) => [day(b), 14 + ((i * 7) % 18)] as const));
   const sampleDates = sampleDatesOf(spyBars);
   const recs: Rec[] = [];
-  for (let i = 0; i < 6; i++) recs.push(...studyTicker(`T${i}`, barsFromCloses(walk(len, i + 1, 100, 0.0005, 0.02), start), { spy, sector: null, vix, sampleDates, capBps: 150, testFrom: "2022-01-01" }));
+  for (let i = 0; i < 6; i++) recs.push(...studyTicker(`T${i}`, barsFromCloses(walk(len, i + 1, 100, 0.0005, 0.02), start), { spy, spyIndex: spyIndexOf(spyBars), sector: null, vix, sampleDates, capBps: 150, testFrom: "2022-01-01" }));
   const res = { params_version: "v1", window: ["a", "b"], coverage: { requested: 6, studied: 6 }, notes: [], ...analyzeStudy(recs, { minNames: 3, testFrom: "2022-01-01" }) };
 
   it("renders every registered block and the mechanical decisions", () => {
@@ -34,7 +35,7 @@ describe("study digest", () => {
 
   it("a run without a cap leaves A and B-A empty without breaking", () => {
     const noCap: Rec[] = [];
-    for (let i = 0; i < 4; i++) noCap.push(...studyTicker(`U${i}`, barsFromCloses(walk(len, i + 11, 100, 0.0005, 0.02), start), { spy, sector: null, vix, sampleDates, capBps: null, testFrom: "2022-01-01" }));
+    for (let i = 0; i < 4; i++) noCap.push(...studyTicker(`U${i}`, barsFromCloses(walk(len, i + 11, 100, 0.0005, 0.02), start), { spy, spyIndex: spyIndexOf(spyBars), sector: null, vix, sampleDates, capBps: null, testFrom: "2022-01-01" }));
     const r = { params_version: "v1", coverage: {}, notes: [], ...analyzeStudy(noCap, { minNames: 3, testFrom: "2022-01-01" }) };
     expect(noCap[0].armFilled[0]).toBe(0);
     expect(Number.isNaN(noCap[0].armEdge[0])).toBe(true);

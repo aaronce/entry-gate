@@ -24,6 +24,7 @@ import {
   type ComponentKey, type Params, type Verdict,
 } from "./premium.ts";
 import { tHurdle, totalArms } from "./variants.ts";
+import { LOOKBACK_CHECK, contiguous } from "./contiguity.ts";
 import { dailySeries, dailyStat, hurdleP, tRequired, type DailyPath, type DailyStat } from "./calendar.ts";
 
 export const HORIZONS = [5, 20, 60, 120, 250] as const;
@@ -140,7 +141,7 @@ export function scoreDecision(
   bars: Bar[], spy: Closes, t: number, zoneHigh: number,
   opts: Pick<ReplayOptions, "waitSessions" | "horizon"> & Partial<Pick<ReplayOptions, "fillThroughBps">>,
   sector?: Closes | null,
-  more: { dates?: readonly string[]; paths?: boolean; placebo?: { atr: number } } = {},
+  more: { dates?: readonly string[]; paths?: boolean; placebo?: { atr: number }; validHorizon?: (h: number) => boolean } = {},
 ): Omit<DecisionOutcome, "verdict" | "price" | "zone_high" | "date" | "components" | "vix" | "ticker" | "news5" | "ret5_ex_sector"> | null {
   const { waitSessions: W, horizon: H } = opts;
   const through = opts.fillThroughBps ?? DEFAULT_REPLAY.fillThroughBps;
@@ -232,7 +233,7 @@ export function scoreDecision(
       const e = t + h;
       const a = at(m, t);
       const b = e < bars.length ? at(m, e) : undefined;
-      out[h] = e < bars.length && a && b ? bars[e].c / nowEntry - 1 - (b / a - 1) : null;
+      out[h] = e < bars.length && a && b && (more.validHorizon?.(h) ?? true) ? bars[e].c / nowEntry - 1 - (b / a - 1) : null;
     }
     return out;
   };
@@ -262,6 +263,8 @@ export interface ReplayExtras {
   vix?: Map<string, number> | null;
   /** Point-in-time membership: decisions only on dates the ticker was in the universe. */
   isMember?: (date: string) => boolean;
+  /** SPY calendar index: when given, decisions whose windows are not contiguous with it are dropped (contiguity.ts). */
+  spyIndex?: Map<string, number>;
 }
 
 /** Replay the indicator over one ticker's history: every `every`-th session from MIN_BARS until the horizon runs out. */
@@ -271,10 +274,15 @@ export function replayTicker(bars: Bar[], spy: Closes, opts: ReplayOptions = DEF
   for (let t = MIN_BARS; t + opts.horizon < bars.length; t += opts.every) {
     const date = day(bars[t]);
     if (extras.isMember && !extras.isMember(date)) continue;
+    if (extras.spyIndex && (!contiguous(dates, t - Math.min(t, LOOKBACK_CHECK), t, extras.spyIndex) || !contiguous(dates, t, t + opts.horizon, extras.spyIndex))) continue;
     const a = computeAnchors(bars.slice(0, t));
     const ev = evaluateWithAnchors(a, bars[t].c, opts.params);
     const fair = ev.verdict === "FAIR";
-    const s = scoreDecision(bars, spy, t, ev.entry_zone.high, opts, extras.sector, { dates, paths: !fair, placebo: fair ? { atr: a.atr14 } : undefined });
+    const si = extras.spyIndex;
+    const s = scoreDecision(bars, spy, t, ev.entry_zone.high, opts, extras.sector, {
+      dates, paths: !fair, placebo: fair ? { atr: a.atr14 } : undefined,
+      validHorizon: si ? (h) => t + h < bars.length && contiguous(dates, t, t + h, si) : undefined,
+    });
     if (!s) continue;
     // P5 replay proxy for "news": an opening gap of >= 1.5 ATR in the 5 sessions to the decision (no earnings dates here).
     let news5 = false;
