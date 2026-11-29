@@ -307,7 +307,10 @@ export interface BookBlock {
   /** Size-weighted price (bid*ask_size + ask*bid_size)/(sizes): leans towards the thinner side. */
   microprice: number;
   microprice_vs_mid_bps: number;
-  lean: "bid" | "ask" | "balanced";
+  /** null when the quote is stale (see `stale`): an old or very wide quote says nothing about the book now. */
+  lean: "bid" | "ask" | "balanced" | null;
+  /** True when the quote is older than STALE_QUOTE_S before the judged price, or wider than STALE_SPREAD_BPS. */
+  stale: boolean;
   quote_time: string;
   /** Seconds from the quote to the judged price's trade (null when unknown). */
   quote_age_s: number | null;
@@ -315,6 +318,8 @@ export interface BookBlock {
 }
 
 export const BOOK_LEAN = 0.2;
+export const STALE_QUOTE_S = 300;
+export const STALE_SPREAD_BPS = 200;
 
 export function bookBlock(q: LatestQuote | null, priceTime: string | null, feed: string): { book: BookBlock | null; notes: string[] } {
   if (!q) return { book: null, notes: ["book: no quote came back"] };
@@ -326,17 +331,20 @@ export function bookBlock(q: LatestQuote | null, priceTime: string | null, feed:
   const imb = (q.bidSize - q.askSize) / tot;
   const micro = (q.bid * q.askSize + q.ask * q.bidSize) / tot;
   const age = priceTime ? Math.round((Date.parse(priceTime) - Date.parse(q.t)) / 1000) : null;
+  const spreadBps = ((q.ask - q.bid) / mid) * 1e4;
+  const stale = (age !== null && Number.isFinite(age) && age > STALE_QUOTE_S) || spreadBps > STALE_SPREAD_BPS;
   return {
     book: {
       bid: round(q.bid, 4), ask: round(q.ask, 4), bid_size: q.bidSize, ask_size: q.askSize, size_unit: "round_lots",
       spread: round(q.ask - q.bid, 4), spread_bps: round(((q.ask - q.bid) / mid) * 1e4, 2), mid: round(mid, 4),
       imbalance: round(imb, 3), microprice: round(micro, 4), microprice_vs_mid_bps: round(((micro - mid) / mid) * 1e4, 2),
-      lean: imb > BOOK_LEAN ? "bid" : imb < -BOOK_LEAN ? "ask" : "balanced",
+      lean: stale ? null : imb > BOOK_LEAN ? "bid" : imb < -BOOK_LEAN ? "ask" : "balanced",
+      stale,
       quote_time: q.t, quote_age_s: age !== null && Number.isFinite(age) ? age : null,
       scope: feed === "sip"
         ? "national best bid and offer only; Alpaca provides no depth of book for US stocks"
         : "the IEX exchange's own best bid and offer only (a few percent of US volume); Alpaca provides no depth of book for US stocks",
     },
-    notes: [],
+    notes: stale ? [`book: the quote is stale (older than ${STALE_QUOTE_S}s before the judged price, or wider than ${STALE_SPREAD_BPS} bps), typical after the close on the IEX feed; lean withheld`] : [],
   };
 }

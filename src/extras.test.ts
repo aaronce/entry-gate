@@ -100,11 +100,20 @@ describe("bookBlock", () => {
     const { book } = bookBlock({ bid: 99.9, ask: 100.1, bidSize: 30, askSize: 10, t: "2026-03-03T15:00:00Z" }, "2026-03-03T15:00:05Z", "iex");
     expect(book!.imbalance).toBe(0.5);
     expect(book!.lean).toBe("bid");
+    expect(book!.stale).toBe(false);
     expect(book!.mid).toBe(100);
     expect(book!.microprice).toBeCloseTo(100.05, 4);
     expect(book!.spread_bps).toBe(20);
     expect(book!.quote_age_s).toBe(5);
     expect(book!.scope).toMatch(/IEX/);
+  });
+  it("withholds the lean for an old or very wide quote", () => {
+    const old = bookBlock({ bid: 99.9, ask: 100.1, bidSize: 30, askSize: 10, t: "2026-03-03T14:00:00Z" }, "2026-03-03T15:00:00Z", "iex");
+    expect(old.book!.stale).toBe(true);
+    expect(old.book!.lean).toBeNull();
+    expect(old.notes[0]).toMatch(/stale/);
+    const wide = bookBlock({ bid: 90, ask: 110, bidSize: 30, askSize: 10, t: "2026-03-03T15:00:00Z" }, "2026-03-03T15:00:01Z", "iex");
+    expect(wide.book!.stale).toBe(true);
   });
   it("refuses empty or crossed quotes", () => {
     expect(bookBlock({ bid: 0, ask: 0, bidSize: 0, askSize: 0, t: "x" }, null, "iex").book).toBeNull();
