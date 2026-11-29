@@ -9,9 +9,12 @@ It uses price action only: no fundamentals and no news. It is built as pure Type
 append-only **shadow log** scored against what happened later, and a read-only Alpaca client that uses the data API and
 never the trading API. On top of that it has a small HTTP API.
 
-> **Status: shadow / uncalibrated (`params_version: v1-uncalibrated`).** Simple "wait for a pullback" rules often lose to
-> buying immediately once the cost of missed rallies is counted. So this indicator's thresholds are untested starting guesses. Use `replay` and the
-> shadow `report` to find out whether waiting for its zone beats buying now, before anything acts on it.
+> **Status: tested, no detectable entry-timing value; retired by its own pre-registered rule (2026-11-29).**
+> Over 2017-2026 on the point-in-time S&P 500, waiting for the suggested range earned about the same on FAIR stocks as
+> on STRETCHED or PREMIUM ones (a placebo), and the one narrow case the literature supported failed in both train and
+> test. Results and the rules applied: [`docs/replays/2026-11-29-study.md`](docs/replays/2026-11-29-study.md); design and
+> predictions: [`docs/design.md`](docs/design.md) section 9. The service still runs and the code is kept as a record;
+> do not act on its verdicts. `replay` and `study` reproduce the results.
 
 ## Quick start
 
@@ -43,34 +46,77 @@ Requires Node ≥ 22.18. Node runs the `.ts` files directly, and there are no ru
 `ENTRY_GATE_CACHE_TTL_S` seconds (default 60). Status codes: 400 bad input, 401 missing or wrong key, 404 unknown symbol,
 422 too little history, 502 Alpaca failure.
 
-Example from v0 (synthetic data, a +18% ten-day rally out of a range). v1 responses use the v1 weights and add a `context` block:
+Example: a live response for `GET /v1/entry/NVDA?sector_etf=XLK&earnings=2026-11-19:amc` (27 Nov 2026, v1 weights;
+pretty-printed here, the service returns one line). The `sector_etf` and `earnings` parameters only fill the `context` block.
 
 ```json
 {
   "ticker": "NVDA",
-  "price": 153.28,
   "price_source": "latest_trade",
-  "as_of": "2024-07-01",
-  "verdict": "PREMIUM",
-  "premium": true,
-  "good_time_to_buy": false,
-  "score": 97.7,
+  "price_time": "2026-11-27T18:57:08.605847373Z",
+  "as_of": "2026-11-25",
+  "price": 149.52,
+  "verdict": "FAIR",
+  "premium": false,
+  "good_time_to_buy": true,
+  "score": 0,
   "components": {
-    "ext_ema20_atr": { "value": 6.146, "heat": 100, "weight": 0.3 },
-    "ext_sma50_atr": { "value": 9.805, "heat": 100, "weight": 0.2 },
-    "rsi14":         { "value": 90.174, "heat": 100, "weight": 0.2 },
-    "z20":           { "value": 2.195, "heat": 84.7, "weight": 0.15 },
-    "run5_atr":      { "value": 4.101, "heat": 100, "weight": 0.15 }
+    "ext_ema20_atr":  { "value": -1.512, "heat": 0, "weight": 0.10 },
+    "ext_sma50_atr":  { "value": -4.063, "heat": 0, "weight": 0.10 },
+    "rsi14":          { "value": 37.567, "heat": 0, "weight": 0.25 },
+    "z20":            { "value": -0.963, "heat": 0, "weight": 0.25 },
+    "run5_atr":       { "value": 0.265,  "heat": 0, "weight": 0.30 }
   },
-  "entry_zone": { "low": 137.87, "high": 140.61, "premium_pct": 9, "pullback_pct": 8.26,
-                  "basis": "fair ceiling (score < 35) down 1 ATR" },
-  "levels": { "last_close": 151.758, "ema20": 136.43, "sma50": 126.40, "atr14": 2.74, "low_20d": 122.40, "high_20d": 152.26 },
-  "params_version": "v0-uncalibrated",
-  "summary": "PREMIUM (score 97.7): not a good time to buy at 153.28; ~9% above the fair ceiling. Better entry 137.87-140.61 (top is 8.26% below the current price)."
+  "entry_zone": {
+    "low": 136.19,
+    "high": 149.52,
+    "premium_pct": 0,
+    "pullback_pct": 0,
+    "basis": "fair ceiling (score < 35) down 1 ATR"
+  },
+  "levels": {
+    "last_close": 149.32, "ema20": 169.6722, "sma50": 203.6711, "atr14": 13.3281,
+    "mean20": 172.4995, "std20": 23.8663, "low_20d": 124.51, "high_20d": 215.32
+  },
+  "params_version": "v1-uncalibrated",
+  "summary": "FAIR (score 0): 149.52 is not stretched on price action; buying now is reasonable.",
+  "context": {
+    "features": {
+      "mad": 0.8614, "ret21_pct": -30.566, "ret_2_6m_pct": 2.217,
+      "dist_high_252_pct": -37.484, "burst_net_atr": 0.299, "dollar_volume_20d": 2014116516
+    },
+    "month_end": true,
+    "ret5_pct": 2.421, "spy_ret5_pct": 1.748,
+    "sector_etf": "XLK", "sector_ret5_pct": -0.311,
+    "ret5_ex_spy_pct": 0.674, "ret5_ex_sector_pct": 2.733,
+    "max_ret_21d_pct": 31.464,
+    "max_gap_20d_atr": 3.105, "max_gap_20d_date": "2026-11-23",
+    "volume_avg_20d": 12208644, "volume_ratio_20_250": 2.57,
+    "earnings": {
+      "date": "2026-11-19", "hour": "amc", "reaction_date": "2026-11-20",
+      "sessions_since": 4, "gap_pct": -1.689, "gap_atr": 0.185
+    },
+    "notes": []
+  }
 }
 ```
 
-`as_of` is the date of the last **completed** bar the anchors came from. The judged price is the session after it.
+How to read it:
+
+- **Verdict.** `verdict`, `premium` and `good_time_to_buy` all come from `score`: FAIR below 35, STRETCHED 35 to 60,
+  PREMIUM 60 or more. Here NVDA sits well below its 20- and 50-day averages (-1.5 and -4.1 ATRs) with an RSI of 37.6, so
+  every heat sub-score is 0.
+- **`entry_zone`.** When the verdict is FAIR, `high` equals the price. For STRETCHED or PREMIUM it is the highest price
+  that would still score FAIR, and `premium_pct` is how far above it the price is.
+- **`as_of`.** The date of the last **completed** bar the anchors came from. The judged price is the next session's:
+  here the 27 Nov latest trade, because 26 Nov was the Thanksgiving holiday.
+- **`context`.** Descriptive only, never an input to the score. It carries the 5-day return net of SPY and of the sector
+  ETF, the largest one-day move and opening gap, the volume ratio, and the earnings reaction when `earnings=` is given.
+  `mad` is the 21-day over 200-day average of closes.
+
+> **Not for trading decisions.** The registered studies found no detectable entry-timing value in the verdict once a
+> placebo is subtracted, and the pre-registered rule retires it: see
+> [`docs/replays/2026-11-29-study.md`](docs/replays/2026-11-29-study.md).
 
 ## How it decides
 
