@@ -36,7 +36,9 @@ Requires Node ≥ 22.18. Node runs the `.ts` files directly, and there are no ru
 | `GET /v1/entry/:ticker` | `?history=1` adds the per-ticker replay; `?as_of=YYYY-MM-DD` judges that close |
 | `GET /v1/entry?tickers=A,B,C` | up to 25 per request; `{results, errors}` |
 
-If `ENTRY_GATE_API_KEY` is set, `/v1/*` requires `Authorization: Bearer <key>`. Responses are cached per ticker for
+`/v1/*` requires `Authorization: Bearer <ENTRY_GATE_API_KEY>`. The server fails closed: until the Alpaca keys and
+`ENTRY_GATE_API_KEY` are set it still starts (so `/healthz` answers, with `configured: false`) but every `/v1` route returns
+503. For local use without a key, set `ENTRY_GATE_ALLOW_NO_AUTH=1`. Responses are cached per ticker for
 `ENTRY_GATE_CACHE_TTL_S` seconds (default 60). Status codes: 400 bad input, 401 missing or wrong key, 404 unknown symbol,
 422 too little history, 502 Alpaca failure.
 

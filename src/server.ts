@@ -94,6 +94,16 @@ function sendError(send: (s: number, b: unknown) => void, e: any) {
   send(500, { error: String(e?.message ?? e) });
 }
 
+/**
+ * Why the service cannot answer /v1 yet, or null when it can. Fails closed: without ENTRY_GATE_API_KEY it refuses to
+ * serve /v1 at all (set ENTRY_GATE_ALLOW_NO_AUTH=1 for local use), so a public deploy is never left open by accident.
+ */
+export function configProblem(env: NodeJS.ProcessEnv): string | null {
+  if (!env.ALPACA_API_KEY || !env.ALPACA_SECRET_KEY) return "ALPACA_API_KEY / ALPACA_SECRET_KEY not set";
+  if (!env.ENTRY_GATE_API_KEY && env.ENTRY_GATE_ALLOW_NO_AUTH !== "1") return "ENTRY_GATE_API_KEY not set";
+  return null;
+}
+
 export function main() {
   try {
     process.loadEnvFile(new URL("../.env", import.meta.url));
@@ -101,11 +111,19 @@ export function main() {
     if (err?.code !== "ENOENT") throw err;
   }
   const port = Number(process.env.PORT || 8787);
-  const handler = createHandler(AlpacaData.fromEnv(), {
-    apiKey: process.env.ENTRY_GATE_API_KEY || undefined,
-    cacheTtlMs: Number(process.env.ENTRY_GATE_CACHE_TTL_S || 60) * 1000,
-  });
-  http.createServer(handler).listen(port, () => console.log(JSON.stringify({ listening: port, params_version: PARAMS_VERSION })));
+  const problem = configProblem(process.env);
+  // Still listen when misconfigured so the platform health check passes and the reason is visible.
+  const handler: Handler = problem
+    ? (req, res) => {
+        const ok = new URL(req.url ?? "/", "http://localhost").pathname === "/healthz";
+        res.writeHead(ok ? 200 : 503, { "content-type": "application/json" });
+        res.end(JSON.stringify(ok ? { ok: true, configured: false, params_version: PARAMS_VERSION } : { error: `service not configured: ${problem}` }));
+      }
+    : createHandler(AlpacaData.fromEnv(), {
+        apiKey: process.env.ENTRY_GATE_API_KEY || undefined,
+        cacheTtlMs: Number(process.env.ENTRY_GATE_CACHE_TTL_S || 60) * 1000,
+      });
+  http.createServer(handler).listen(port, () => console.log(JSON.stringify({ listening: port, configured: !problem, problem, params_version: PARAMS_VERSION })));
 }
 
 if (isMain(import.meta.url)) main();

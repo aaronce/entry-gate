@@ -2,7 +2,7 @@ import * as http from "node:http";
 import type { AddressInfo } from "node:net";
 import { day } from "./indicators.ts";
 import { MarketDataError, type MarketData } from "./market-data.ts";
-import { createHandler, MAX_BATCH } from "./server.ts";
+import { configProblem, createHandler, MAX_BATCH } from "./server.ts";
 import { barsFromCloses, FakeData, flatThenRally } from "./test-helpers.ts";
 
 const bars = barsFromCloses(flatThenRally(120, 10, 0.18));
@@ -82,5 +82,13 @@ describe("server", () => {
     } finally {
       await s.close();
     }
+  });
+
+  it("fails closed without an API key", () => {
+    const alpaca = { ALPACA_API_KEY: "k", ALPACA_SECRET_KEY: "s" };
+    expect(configProblem({})).toMatch(/ALPACA/);
+    expect(configProblem(alpaca)).toMatch(/ENTRY_GATE_API_KEY/);
+    expect(configProblem({ ...alpaca, ENTRY_GATE_API_KEY: "x" })).toBeNull();
+    expect(configProblem({ ...alpaca, ENTRY_GATE_ALLOW_NO_AUTH: "1" })).toBeNull();
   });
 });
