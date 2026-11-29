@@ -161,12 +161,30 @@ function lineComponents(l: EntryLine): Record<ComponentKey, number> | null {
   return out;
 }
 
+/**
+ * P5 "news" in the shadow log: an earnings reaction within the 5 sessions up to the decision. Unknown (null) when the
+ * line carries no earnings context — never guessed to "no news".
+ */
+export function lineNews5(l: EntryLine): boolean | null {
+  const e = (l.context as any)?.earnings;
+  if (!e || typeof e !== "object") return null;
+  if (e.reaction_date === null || e.sessions_since === null || e.sessions_since === undefined) return false; // announced, not yet traded
+  return e.sessions_since <= 4;
+}
+
+/** The 5-day return net of the sector ETF as a fraction, or null. */
+export function lineRet5ExSector(l: EntryLine): number | null {
+  const v = (l.context as any)?.ret5_ex_sector_pct;
+  return typeof v === "number" && Number.isFinite(v) ? v / 100 : null;
+}
+
 /** Pure scoring of log lines against bars already fetched (barsByTicker must cover as_of + horizon; sector ETFs too). */
 export function scoreLog(
   lines: EntryLine[], barsByTicker: Record<string, Bar[]>, spyBars: Bar[], opts: ReplayOptions = DEFAULT_REPLAY,
 ): ShadowReport {
   const spy = closesOf(spyBars);
   const sectorCloses = new Map<string, Map<string, number>>();
+  const datesByTicker = new Map<string, string[]>();
   const scored: (DecisionOutcome & { bought?: boolean; params_version: string })[] = [];
   const unscorable: ShadowReport["unscorable"] = [];
   let pending = 0;
@@ -182,7 +200,8 @@ export function scoreLog(
       if (!sectorCloses.has(l.sector_etf)) sectorCloses.set(l.sector_etf, closesOf(barsByTicker[l.sector_etf]));
       sector = sectorCloses.get(l.sector_etf)!;
     }
-    const s = scoreDecision(bars, spy, t, l.zone_high, opts, sector);
+    if (!datesByTicker.has(l.ticker)) datesByTicker.set(l.ticker, bars.map(day));
+    const s = scoreDecision(bars, spy, t, l.zone_high, opts, sector, { dates: datesByTicker.get(l.ticker), paths: l.verdict !== "FAIR" });
     if (!s) {
       pending++;
       continue;
@@ -190,6 +209,7 @@ export function scoreLog(
     scored.push({
       ticker: l.ticker, date: l.as_of, verdict: l.verdict, price: l.price, zone_high: l.zone_high, bought: l.bought,
       components: lineComponents(l), vix: typeof l.vix_close === "number" ? l.vix_close : null,
+      news5: lineNews5(l), ret5_ex_sector: lineRet5ExSector(l),
       params_version: l.params_version ?? "unknown", ...s,
     });
   }

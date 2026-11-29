@@ -102,7 +102,8 @@ See [`docs/design.md`](docs/design.md) for the full spec, including the no-look-
 
 ```bash
 # Point-in-time S&P 500 universe (ticker,date_added,date_removed CSV), sector-relative excess, VIX from FRED:
-node src/cli.ts replay --membership sp500_membership.csv --sectors sp500-members.json --years 9
+# A full-universe replay keeps ~6.5 KB per decision (~1.7 GB for the S&P 500 at --every 5): give Node room.
+NODE_OPTIONS=--max-old-space-size=4096 node src/cli.ts replay --membership sp500_membership.csv --sectors sp500-members.json --years 9
 node src/cli.ts replay NVDA AAPL MSFT AMZN --years 8 --every 5 --fill-through-bps 25
 node src/cli.ts record '{"as_of":"2026-11-27","tickers":["NVDA",{"ticker":"AAPL","bought":true,"buy_readiness":76}]}'
 node src/cli.ts report
@@ -120,7 +121,18 @@ Both strategies are valued at the close 60 sessions after the decision. `edge_*`
 number means waiting was better. `excess_now` asks the underlying question: do `PREMIUM` entries actually underperform
 SPY more than `FAIR` ones?
 
-Fills require the price to trade 10 bps through the limit, not just touch it. The headline t-stats use
+The headline test is a daily calendar-time series: on each day, the average over open decisions of the wait arm's
+return minus buy-now's. Its t uses Newey-West errors with 5 lags. The ~60-session blocks are kept as a cross-check, with
+the hurdle converted to the same p-value under t(n_blocks − 1). Each summary also reports:
+
+- a deflated Sharpe ratio;
+- the minimum detectable effects;
+- edges by fill week and at horizons of 25 and 40 sessions;
+- PREMIUM's buy-now excess return by horizon (`headline`);
+- the pre-registered P5 cell (`p5`).
+
+P5 needs `--sectors` for the sector-relative leg; without it every PREMIUM decision is "unknown". Fills require the
+price to trade 10 bps through the limit, not just touch it. The headline t-stats use
 calendar-time blocks of about 60 sessions rather than single decisions, because decisions overlap. The replay reports
 separate train and test summaries, split at 2023-01-01. Each summary also reports the pre-registered predictions and
 whether the §7 promotion test passes. Read `docs/design.md` §6–§7 before drawing conclusions from any number.

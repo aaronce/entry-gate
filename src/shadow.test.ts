@@ -69,4 +69,17 @@ describe("shadow log", () => {
     expect(bad.sector_etf).toBeNull();
     expect(ok.ticker).toBe("A");
   });
+
+  it("P5 inputs from a line: earnings reaction within 5 sessions is news; missing context is unknown", async () => {
+    const { lineNews5, lineRet5ExSector } = await import("./shadow.ts");
+    const base: any = { as_of: "2026-01-02", ticker: "A", verdict: "PREMIUM", zone_high: 1 };
+    expect(lineNews5({ ...base, context: { earnings: { reaction_date: "2026-01-01", sessions_since: 1 } } })).toBe(true);
+    expect(lineNews5({ ...base, context: { earnings: { reaction_date: "2025-11-01", sessions_since: 40 } } })).toBe(false);
+    expect(lineNews5({ ...base, context: { earnings: { reaction_date: null, sessions_since: null } } })).toBe(false);
+    expect(lineNews5({ ...base, context: { earnings: null } })).toBeNull();
+    expect(lineNews5(base)).toBeNull();
+    expect(lineRet5ExSector({ ...base, context: { ret5_ex_sector_pct: 2.5 } })).toBeCloseTo(0.025, 12);
+    expect(lineRet5ExSector(base)).toBeNull();
+  });
 });
+

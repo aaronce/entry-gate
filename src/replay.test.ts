@@ -1,6 +1,6 @@
 import type { Bar } from "./indicators.ts";
 import { computeAnchors, evaluateWithAnchors } from "./premium.ts";
-import { replayTicker, scoreDecision, spyCloses, splitSummary, stat, summarise, DEFAULT_REPLAY } from "./replay.ts";
+import { edgeHorizons, fillWeek, p5Cell, replayTicker, scoreDecision, spyCloses, splitSummary, stat, summarise, DEFAULT_REPLAY, type DecisionOutcome } from "./replay.ts";
 import { barsFromCloses, flatThenRally, sessions, walk } from "./test-helpers.ts";
 
 const OPTS = { waitSessions: 3, horizon: 6 };
@@ -166,7 +166,7 @@ describe("summarise", () => {
     expect(s.component_correlations!.matrix[0][0]).toBe(1);
     expect(Object.keys(s.verdict_rate_by_year).length).toBeGreaterThan(0);
     expect(Object.keys(s.verdict_rate_by_vix!).sort()).toEqual(["a <15", "b 15-20", "c 20-30", "d >=30"]);
-    expect(s.preregistered.map((p) => p.id)).toEqual(["P1", "P2", "P3", "P4"]);
+    expect(s.preregistered.map((p) => p.id)).toEqual(["P1", "P2", "P3", "P4", "P5"]);
     expect(s.promotion.t_hurdle).toBeGreaterThanOrEqual(3);
     expect(s.by_verdict.PREMIUM.fill_sensitivity.map((r) => r.through_bps)).toEqual([0, 10, 25, 50]);
     expect(s.by_verdict.FAIR.excess_by_horizon[5].n).toBeGreaterThan(0);
@@ -209,6 +209,87 @@ describe("wait sensitivity", () => {
     }
     const s = summarise(out);
     expect(s.by_verdict.PREMIUM.wait_sensitivity.map((w) => w.wait_sessions)).toEqual([5, 10, 20]);
+  });
+});
+
+describe("daily paths (E1)", () => {
+  // Same bars as the first scoreDecision block: limit 98.5 fills on t+2 at 98.5; SPY flat.
+  const rows: [number, number, number, number][] = [
+    [100, 101, 99, 100], [101, 102, 100, 101], [101, 101, 98, 99], [99, 100, 98, 99],
+    [99, 100, 98, 100], [100, 104, 100, 103], [103, 111, 103, 110],
+  ];
+  it("wait-minus-buy-now per day: zero before the fill (SPY flat, buy-now flat on day 1), the fill-day gap, zero after", () => {
+    const bars = hand(rows);
+    const s = scoreDecision(bars, flatSpy(bars), 0, 98.5, OPTS, null, { paths: true })!;
+    const v = Array.from(s.path_chase!.values);
+    expect(v).toHaveLength(6);
+    expect(s.path_chase!.offset).toBe(1);
+    expect(v[0]).toBeCloseTo(0, 6); // t+1: wait in flat SPY; buy-now 101 -> 101
+    expect(v[1]).toBeCloseTo(99 / 98.5 - 99 / 101, 6); // fill day: from the 98.5 fill vs from yesterday's 101 close
+    for (const x of v.slice(2)) expect(x).toBeCloseTo(0, 6); // both in the stock
+    expect(Array.from(s.path_skip!.values)).toEqual(v); // filled: chase and skip agree
+  });
+
+  it("unfilled skip stays in SPY for the whole horizon", () => {
+    const bars = hand(rows);
+    const s = scoreDecision(bars, flatSpy(bars), 0, 50, OPTS, null, { paths: true })!;
+    const skip = Array.from(s.path_skip!.values);
+    const now = [0, 99 / 101 - 1, 0, 100 / 99 - 1, 103 / 100 - 1, 110 / 103 - 1];
+    skip.forEach((x, j) => expect(x).toBeCloseTo(-now[j], 6));
+  });
+});
+
+describe("E5 / E6 helpers", () => {
+  it("edge horizons and fill weeks", () => {
+    expect(edgeHorizons(20, 60)).toEqual([25, 40, 60]);
+    expect(edgeHorizons(3, 6)).toEqual([6]);
+    expect(fillWeek({ filled: true, sessions_to_fill: 5 })).toBe("w1");
+    expect(fillWeek({ filled: true, sessions_to_fill: 6 })).toBe("w2");
+    expect(fillWeek({ filled: true, sessions_to_fill: 18 })).toBe("w3_4");
+    expect(fillWeek({ filled: false, sessions_to_fill: null })).toBe("unfilled");
+  });
+});
+
+describe("P5 cell (E4)", () => {
+  const mk = (i: number, over: Partial<DecisionOutcome>): DecisionOutcome => ({
+    date: `2024-01-${String((i % 28) + 1).padStart(2, "0")}`, verdict: "PREMIUM", price: 1, zone_high: 1,
+    components: { ext_ema20_atr: 0, ext_sma50_atr: 0, rsi14: 50, z20: 0, run5_atr: i / 10 },
+    filled: false, sessions_to_fill: null, edge_chase: 0, edge_skip: 0, r_now: 0, excess_now: 0, excess: {},
+    excess_sector: null, timing_vs_window: null, fill_sensitivity: {}, wait_sensitivity: {}, edge_by_horizon: {},
+    vix: 10 + i, news5: false, ret5_ex_sector: 0.01, ...over,
+  });
+  it("in-cell needs top-decile burst, top-tercile VIX, no news and a positive sector-relative move; missing inputs are unknown", () => {
+    const xs = Array.from({ length: 30 }, (_, i) => mk(i, { edge_chase: i >= 27 ? 0.02 : -0.01 }));
+    xs[28] = { ...xs[28], news5: true }; // news: out of the cell
+    xs[29] = { ...xs[29], ret5_ex_sector: null }; // unknown
+    const r = p5Cell(xs);
+    expect(r.thresholds.run5_atr_p90).toBeCloseTo(2.7, 6);
+    expect(r.in_cell.n).toBe(1); // only i = 27
+    expect(r.n_unknown).toBe(1);
+    expect(r.out_of_cell.n).toBe(28);
+    const s = summarise(xs);
+    expect(s.preregistered.find((p) => p.id === "P5")!.observed).toBeNull(); // in-cell n < 2
+  });
+});
+
+describe("summary blocks for E1-E3, E5, E6, E8", () => {
+  it("are present and consistent", () => {
+    const closes = [...walk(300, 11, 100, 0.0008, 0.02), ...flatThenRally(80, 12, 0.25, 4).map((c) => c * 1.3)];
+    const bars = barsFromCloses(closes);
+    const spy = spyCloses(barsFromCloses(walk(closes.length, 99, 400, 0.0004, 0.01)));
+    const s = summarise(replayTicker(bars, spy, DEFAULT_REPLAY));
+    const p = s.by_verdict.PREMIUM;
+    expect(p.daily_chase!.n_days).toBeGreaterThan(60);
+    expect(s.by_verdict.FAIR.daily_chase).toBeNull();
+    expect(Object.keys(p.edge_by_horizon).map(Number)).toEqual([25, 40, 60]);
+    expect(p.edge_by_horizon[60].chase.mean_bps).toBe(p.edge_chase.mean_bps);
+    const weeks = p.by_fill_week;
+    expect(weeks.w1.n + weeks.w2.n + weeks.w3_4.n + weeks.unfilled.n).toBe(p.n);
+    expect(Object.values(p.sessions_to_fill_hist).reduce((a, b) => a + b, 0)).toBe(p.n - weeks.unfilled.n);
+    expect(s.headline.premium_minus_fair_bps[60]).toBe((p.excess_by_horizon[60].mean_bps ?? 0) - (s.by_verdict.FAIR.excess_by_horizon[60].mean_bps ?? 0));
+    expect(s.promotion.p_hurdle).toBeCloseTo(0.0027, 4);
+    expect(s.promotion.premium_daily_dsr).not.toBeNull();
+    expect(s.promotion.passes).toBe(false);
   });
 });
 

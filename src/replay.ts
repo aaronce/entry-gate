@@ -24,6 +24,7 @@ import {
   type ComponentKey, type Params, type Verdict,
 } from "./premium.ts";
 import { tHurdle, VARIANTS_TRIED } from "./variants.ts";
+import { dailySeries, dailyStat, hurdleP, tRequired, type DailyPath, type DailyStat } from "./calendar.ts";
 
 export const HORIZONS = [5, 20, 60, 120, 250] as const;
 export const FILL_THROUGH_SENSITIVITY_BPS = [0, 10, 25, 50] as const;
@@ -82,8 +83,19 @@ export interface DecisionOutcome extends FillResult {
   fill_sensitivity: Record<number, { filled: boolean; edge_chase: number }>;
   /** Fill and chase edge for each WAIT_SENSITIVITY_SESSIONS wait length (same fill margin and horizon). */
   wait_sensitivity: Record<number, { filled: boolean; edge_chase: number }>;
+  /** Diagnostics (E6): chase / skip edge valued at shorter horizons (W+5, 40) as well as the main one. */
+  edge_by_horizon: Record<number, { chase: number; skip: number }>;
+  /** Daily paired-return paths (wait arm minus buy-now), for the calendar-time series (E1). Only for wait verdicts. */
+  path_chase?: DailyPath;
+  path_skip?: DailyPath;
   vix: number | null;
+  /** P5 cell inputs (design.md §7): news in the 5 sessions to the decision, and the 5-day return net of the sector ETF. */
+  news5: boolean | null;
+  ret5_ex_sector: number | null;
 }
+
+/** Horizons for the E6 edge diagnostics, given the wait length and the main horizon. */
+export const edgeHorizons = (W: number, H: number) => [...new Set([W + 5, 40, H])].filter((h) => h >= W + 1 && h <= H).sort((a, b) => a - b);
 
 function simulateWait(bars: Bar[], t: number, L: number, W: number, H: number, throughBps: number, growth: (a: number, b: number) => number, rNow: number, spyEnd: number): FillResult & { fillDay: number; fill: number } {
   const threshold = L * (1 - throughBps / 1e4);
@@ -121,7 +133,8 @@ export function scoreDecision(
   bars: Bar[], spy: Closes, t: number, zoneHigh: number,
   opts: Pick<ReplayOptions, "waitSessions" | "horizon"> & Partial<Pick<ReplayOptions, "fillThroughBps">>,
   sector?: Closes | null,
-): Omit<DecisionOutcome, "verdict" | "price" | "zone_high" | "date" | "components" | "vix" | "ticker"> | null {
+  more: { dates?: readonly string[]; paths?: boolean } = {},
+): Omit<DecisionOutcome, "verdict" | "price" | "zone_high" | "date" | "components" | "vix" | "ticker" | "news5" | "ret5_ex_sector"> | null {
   const { waitSessions: W, horizon: H } = opts;
   const through = opts.fillThroughBps ?? DEFAULT_REPLAY.fillThroughBps;
   if (H < W + 1) throw new Error("horizon must be at least waitSessions + 1");
@@ -159,6 +172,38 @@ export function scoreDecision(
     timing = growth(t, main.fillDay - 1) * (endClose / main.fill) - 1 - sum / W;
   }
 
+  const edge_by_horizon: DecisionOutcome["edge_by_horizon"] = {};
+  for (const h of edgeHorizons(W, H)) {
+    const e = t + h;
+    const rn = bars[e].c / nowEntry - 1;
+    const r = h === H ? main : simulateWait(bars, t, zoneHigh, W, h, through, growth, rn, growth(t, e) - 1);
+    edge_by_horizon[h] = { chase: r.edge_chase, skip: r.edge_skip };
+  }
+
+  let path_chase: DailyPath | undefined;
+  let path_skip: DailyPath | undefined;
+  if (more.paths) {
+    const dates = more.dates ?? bars.map(day);
+    const spyR = (k: number) => {
+      const a = at(spy, k - 1);
+      const b = at(spy, k);
+      return a && b ? b / a - 1 : 0;
+    };
+    const f = main.filled ? main.fillDay : t + W + 1;
+    const F = main.filled ? main.fill : bars[t + W + 1].o;
+    const chase = new Float32Array(H);
+    const skip = new Float32Array(H);
+    for (let j = 0; j < H; j++) {
+      const k = t + 1 + j;
+      const now = j === 0 ? bars[k].c / bars[k].o - 1 : bars[k].c / bars[k - 1].c - 1;
+      const inStock = k < f ? spyR(k) : k === f ? bars[k].c / F - 1 : bars[k].c / bars[k - 1].c - 1;
+      chase[j] = inStock - now;
+      skip[j] = (main.filled ? inStock : spyR(k)) - now;
+    }
+    path_chase = { dates, offset: t + 1, values: chase };
+    path_skip = { dates, offset: t + 1, values: skip };
+  }
+
   const excessVs = (m: Closes) => {
     const out: Record<number, number | null> = {};
     for (const h of HORIZONS) {
@@ -183,6 +228,8 @@ export function scoreDecision(
     timing_vs_window: timing,
     fill_sensitivity,
     wait_sensitivity,
+    edge_by_horizon,
+    ...(path_chase ? { path_chase, path_skip } : {}),
   };
 }
 
@@ -197,13 +244,23 @@ export interface ReplayExtras {
 /** Replay the indicator over one ticker's history: every `every`-th session from MIN_BARS until the horizon runs out. */
 export function replayTicker(bars: Bar[], spy: Closes, opts: ReplayOptions = DEFAULT_REPLAY, extras: ReplayExtras = {}): DecisionOutcome[] {
   const out: DecisionOutcome[] = [];
+  const dates = bars.map(day);
   for (let t = MIN_BARS; t + opts.horizon < bars.length; t += opts.every) {
     const date = day(bars[t]);
     if (extras.isMember && !extras.isMember(date)) continue;
     const a = computeAnchors(bars.slice(0, t));
     const ev = evaluateWithAnchors(a, bars[t].c, opts.params);
-    const s = scoreDecision(bars, spy, t, ev.entry_zone.high, opts, extras.sector);
+    const s = scoreDecision(bars, spy, t, ev.entry_zone.high, opts, extras.sector, { dates, paths: ev.verdict !== "FAIR" });
     if (!s) continue;
+    // P5 replay proxy for "news": an opening gap of >= 1.5 ATR in the 5 sessions to the decision (no earnings dates here).
+    let news5 = false;
+    for (let k = Math.max(1, t - 4); k <= t; k++) if (Math.abs(bars[k].o - bars[k - 1].c) >= 1.5 * a.atr14) news5 = true;
+    let ret5ExSector: number | null = null;
+    if (extras.sector) {
+      const s0 = extras.sector.get(dates[t - 5]);
+      const s1 = extras.sector.get(dates[t]);
+      if (s0 && s1) ret5ExSector = bars[t].c / bars[t - 5].c - 1 - (s1 / s0 - 1);
+    }
     out.push({
       ticker: extras.ticker,
       date,
@@ -212,6 +269,8 @@ export function replayTicker(bars: Bar[], spy: Closes, opts: ReplayOptions = DEF
       zone_high: ev.entry_zone.high,
       components: rawComponents(bars[t].c, a),
       vix: extras.vix ? nearestOnOrBefore(extras.vix, date) : null,
+      news5,
+      ret5_ex_sector: ret5ExSector,
       ...s,
     });
   }
@@ -374,6 +433,14 @@ export interface VerdictSummary {
   excess_sector_by_horizon: Record<number, Stat>;
   fill_sensitivity: { through_bps: number; fill_rate: number | null; edge_chase: Stat }[];
   wait_sensitivity: { wait_sessions: number; fill_rate: number | null; edge_chase: Stat }[];
+  /** E1: calendar-time daily series of (wait arm − buy now), chase and skip fallbacks. Headline t is daily_*.t_nw. */
+  daily_chase: DailyStat | null;
+  daily_skip: DailyStat | null;
+  /** E5: by the week the limit filled (sessions 1-5, 6-10, 11+), plus never filled. */
+  by_fill_week: Record<"w1" | "w2" | "w3_4" | "unfilled", { n: number; edge_chase: Stat; timing_vs_window: Stat }>;
+  sessions_to_fill_hist: Record<number, number>;
+  /** E6 diagnostics: chase / skip edge at shorter horizons. */
+  edge_by_horizon: Record<number, { chase: Stat; skip: Stat }>;
 }
 
 export interface DecileRow {
@@ -403,7 +470,29 @@ export interface ReplaySummary {
   verdict_rate_by_year: Record<string, { n: number; premium_pct: number; stretched_pct: number }>;
   verdict_rate_by_vix: Record<string, { n: number; premium_pct: number; stretched_pct: number }> | null;
   preregistered: Prediction[];
-  promotion: { t_hurdle: number; variants_tried: number; premium_edge_chase_t: number | null; premium_excess_below_fair: boolean | null; passes: boolean };
+  /** E8: the winner-side measurement the literature lacks — PREMIUM's buy-now excess by horizon, vs FAIR's. */
+  headline: {
+    premium_excess_by_horizon: Record<number, Stat>;
+    fair_excess_by_horizon: Record<number, Stat>;
+    premium_minus_fair_bps: Record<number, number | null>;
+  };
+  p5: P5Result;
+  promotion: {
+    t_hurdle: number;
+    /** Two-sided p-value the hurdle stands for, and the block t that matches it under t(n_blocks - 1) (E2). */
+    p_hurdle: number;
+    t_required_blocks: number | null;
+    variants_tried: number;
+    premium_edge_chase_t: number | null;
+    premium_edge_chase_n_blocks: number;
+    /** Headline: Newey-West t of the daily PREMIUM chase series (E1), its deflated Sharpe (E3) and minimum detectable effects. */
+    premium_daily_t_nw: number | null;
+    premium_daily_dsr: number | null;
+    mde_blocks_bps: number | null;
+    mde_daily_bps_day: number | null;
+    premium_excess_below_fair: boolean | null;
+    passes: boolean;
+  };
   caveats: string[];
 }
 
@@ -441,6 +530,62 @@ function verdictSummary(xs: DecisionOutcome[], v: Verdict, H: number): VerdictSu
         edge_chase: stat(pts(ws, (o) => o.wait_sensitivity[w].edge_chase)),
       };
     }),
+    daily_chase: waits ? dailyStat(dailySeries(xs.flatMap((o) => (o.path_chase ? [o.path_chase] : []))).values) : null,
+    daily_skip: waits ? dailyStat(dailySeries(xs.flatMap((o) => (o.path_skip ? [o.path_skip] : []))).values) : null,
+    by_fill_week: Object.fromEntries((["w1", "w2", "w3_4", "unfilled"] as const).map((wk) => {
+      const g = waits ? xs.filter((o) => fillWeek(o) === wk) : [];
+      return [wk, { n: g.length, edge_chase: stat(pts(g, (o) => o.edge_chase)), timing_vs_window: stat(pts(g, (o) => o.timing_vs_window)) }];
+    })) as VerdictSummary["by_fill_week"],
+    sessions_to_fill_hist: waits ? fills.reduce((h, k) => ((h[k] = (h[k] ?? 0) + 1), h), {} as Record<number, number>) : {},
+    edge_by_horizon: Object.fromEntries(
+      [...new Set(xs.flatMap((o) => Object.keys(o.edge_by_horizon ?? {}).map(Number)))].sort((a, b) => a - b).map((h) => [h, {
+        chase: stat(waits ? pts(xs, (o) => o.edge_by_horizon?.[h]?.chase) : []),
+        skip: stat(waits ? pts(xs, (o) => o.edge_by_horizon?.[h]?.skip) : []),
+      }]),
+    ),
+  };
+}
+
+export function fillWeek(o: Pick<DecisionOutcome, "filled" | "sessions_to_fill">): "w1" | "w2" | "w3_4" | "unfilled" {
+  if (!o.filled || o.sessions_to_fill === null) return "unfilled";
+  return o.sessions_to_fill <= 5 ? "w1" : o.sessions_to_fill <= 10 ? "w2" : "w3_4";
+}
+
+function quantile(xs: number[], q: number): number | null {
+  if (!xs.length) return null;
+  const s = [...xs].sort((a, b) => a - b);
+  return s[Math.min(s.length - 1, Math.floor(q * s.length))];
+}
+
+export interface P5Result {
+  thresholds: { run5_atr_p90: number | null; vix_p67: number | null };
+  in_cell: Stat;
+  out_of_cell: Stat;
+  n_unknown: number;
+}
+
+/** P5 (design.md §7): PREMIUM edge_chase inside vs outside the pre-registered cell. */
+export function p5Cell(outcomes: DecisionOutcome[]): P5Result {
+  const run5 = quantile(outcomes.flatMap((o) => (o.components ? [o.components.run5_atr] : [])), 0.9);
+  const vix = quantile(outcomes.flatMap((o) => (o.vix !== null && o.vix !== undefined ? [o.vix] : [])), 2 / 3);
+  const inCell: DecisionOutcome[] = [];
+  const outCell: DecisionOutcome[] = [];
+  let unknown = 0;
+  for (const o of outcomes) {
+    if (o.verdict !== "PREMIUM") continue;
+    const r = o.components?.run5_atr;
+    if (r === undefined || run5 === null || vix === null || o.vix === null || o.vix === undefined || o.news5 === null || o.news5 === undefined || o.ret5_ex_sector === null || o.ret5_ex_sector === undefined) {
+      // Not knowable on every input: count it, never guess it into a side.
+      unknown++;
+      continue;
+    }
+    (r >= run5 && o.vix >= vix && o.news5 === false && o.ret5_ex_sector > 0 ? inCell : outCell).push(o);
+  }
+  return {
+    thresholds: { run5_atr_p90: run5 === null ? null : Math.round(run5 * 1000) / 1000, vix_p67: vix },
+    in_cell: stat(pts(inCell, (o) => o.edge_chase)),
+    out_of_cell: stat(pts(outCell, (o) => o.edge_chase)),
+    n_unknown: unknown,
   };
 }
 
@@ -527,9 +672,29 @@ export function summarise(outcomes: DecisionOutcome[], opts: ReplayOptions = DEF
     },
   ];
 
+  const p5 = p5Cell(outcomes);
+  preregistered.push({
+    id: "P5",
+    claim: "Within PREMIUM, edge_chase is positive inside the pre-registered cell and <= 0 outside it",
+    observed: p5.in_cell.n < 2 || p5.out_of_cell.n < 2 ? null : (p5.in_cell.mean_bps ?? 0) > 0 && (p5.out_of_cell.mean_bps ?? 0) <= 0,
+    detail: `in cell ${p5.in_cell.mean_bps ?? "n/a"} bps (n=${p5.in_cell.n}, t ${p5.in_cell.t ?? "n/a"}); outside ${p5.out_of_cell.mean_bps ?? "n/a"} bps (n=${p5.out_of_cell.n}); unknown ${p5.n_unknown}`,
+  });
+
   const hurdle = tHurdle();
   const premT = prem.edge_chase.t;
   const premBelow = premEx === null || fairEx === null ? null : premEx < fairEx;
+  const nb = prem.edge_chase.n_blocks;
+  const tReqBlocks = nb >= 6 ? Math.round(tRequired(nb - 1, hurdle) * 100) / 100 : null;
+  const daily = prem.daily_chase;
+  const headline: ReplaySummary["headline"] = {
+    premium_excess_by_horizon: prem.excess_by_horizon,
+    fair_excess_by_horizon: fair.excess_by_horizon,
+    premium_minus_fair_bps: Object.fromEntries(HORIZONS.map((h) => {
+      const a = prem.excess_by_horizon[h]?.mean_bps;
+      const b = fair.excess_by_horizon[h]?.mean_bps;
+      return [h, a === null || a === undefined || b === null || b === undefined ? null : a - b];
+    })),
+  };
   const dates = outcomes.map((o) => o.date).sort();
   return {
     options: { wait_sessions: opts.waitSessions, horizon: H, every: opts.every, fill_through_bps: opts.fillThroughBps, ...(paramsVersion ? { params_version: paramsVersion } : {}) },
@@ -541,12 +706,24 @@ export function summarise(outcomes: DecisionOutcome[], opts: ReplayOptions = DEF
     verdict_rate_by_year: rates(outcomes, (o) => o.date.slice(0, 4)),
     verdict_rate_by_vix: anyVix ? rates(outcomes, (o) => vixBucket(o.vix ?? null)) : null,
     preregistered,
+    headline,
+    p5,
     promotion: {
       t_hurdle: hurdle,
+      p_hurdle: Number(hurdleP(hurdle).toPrecision(3)),
+      t_required_blocks: tReqBlocks,
       variants_tried: VARIANTS_TRIED.length,
       premium_edge_chase_t: premT,
+      premium_edge_chase_n_blocks: nb,
+      premium_daily_t_nw: daily?.t_nw ?? null,
+      premium_daily_dsr: daily?.dsr ?? null,
+      mde_blocks_bps: tReqBlocks !== null && prem.edge_chase.se_bps !== null ? Math.round(tReqBlocks * prem.edge_chase.se_bps) : null,
+      mde_daily_bps_day: daily?.mde_bps_day ?? null,
       premium_excess_below_fair: premBelow,
-      passes: premT !== null && premT >= hurdle && premBelow === true,
+      passes:
+        premT !== null && tReqBlocks !== null && premT >= tReqBlocks &&
+        daily?.t_nw !== null && daily?.t_nw !== undefined && daily.t_nw >= hurdle &&
+        premBelow === true,
     },
     caveats: [
       "Headline se_bps / t use ~60-session calendar blocks (one mean per block), taking the larger of the plain and lag-1 Newey-West block SE because adjacent blocks overlap through the horizon; se_date_bps / se_iid_bps / se_boot_bps are for comparison.",
@@ -555,7 +732,9 @@ export function summarise(outcomes: DecisionOutcome[], opts: ReplayOptions = DEF
       "FAIR has no wait leg (its zone top is the price); only the excess fields apply.",
       `Fills need the low to trade ${opts.fillThroughBps} bps through the limit (or an open at or below it); see fill_sensitivity.`,
       "Stock legs are measured from the next open; the SPY / sector legs from the decision close.",
-      `Params ${opts.params === DEFAULT_PARAMS ? "default" : "custom"} and uncalibrated. Promotion needs block t >= ${hurdle} on the held-out test period (design.md §7).`,
+      `Params ${opts.params === DEFAULT_PARAMS ? "default" : "custom"} and uncalibrated. Promotion needs the daily-series Newey-West t >= ${hurdle} and the block t >= t_required_blocks (the same p-value under t(n_blocks - 1)), on train and on the held-out test period (design.md §7).`,
+      "Deflated Sharpe approximates the cross-trial variance of Sharpe ratios by its null sampling variance 1/T; trials = registered variants x 2 verdicts x 2 fallbacks x 3 wait lengths. PBO is not computed until ~20 synchronous variants exist.",
+      "P5 thresholds are pooled over the decisions in this summary; in a replay 'news' is proxied by an opening gap >= 1.5 ATR in the 5 sessions to the decision.",
     ],
   };
 }
