@@ -162,7 +162,40 @@ horizons. Their remedy, rewriting the problem as non-overlapping, is what the bl
   Schwartz (1996) found no systematic adverse selection for shallow limits over 3 days, so a P4 failure would not
   contradict them.
 
+- **P5 (pre-registered 2026-11-29, before any v1 replay):** waiting helps only in a narrow cell. Within PREMIUM
+  decisions, `edge_chase` is **positive inside** the cell and **≤ 0 outside** it. A decision is in the cell when all
+  four of these hold:
+  1. **Extreme burst:** its `run5_atr` is in the top decile of all decisions in the summary.
+  2. **High VIX:** the VIX close is in the top tercile of decisions with a VIX value.
+  3. **No news in the burst window:**
+     - In the shadow log: no earnings reaction in the last 5 sessions.
+     - In a replay, which has no earnings dates, a proxy: no opening gap of 1.5 ATR or more in the last 5 sessions.
+  4. **Sector-relative:** the 5-day return net of the sector ETF is positive.
+
+  The cell comes from the verified full-text evidence (Gutierrez & Kelley, Nagel, Da, Liu & Schaumburg). It is
+  registered as variant `v1-p5-cell`.
+
 Every summary reports whether the data agree with each one. Promotion needs the data to *overturn* P1 and P2.
+
+**Headline tests (2026-11-29, full-text follow-up).**
+- **Daily series (Britten-Jones, Neuberger & Nolte 2011).** For each verdict and each fallback (chase, skip), the
+  replay builds a daily calendar-time series:
+  - each open decision contributes its daily *wait-arm minus buy-now* return;
+  - each day's value is the average over the decisions open that day;
+  - the headline t uses Newey-West errors with 5 lags on that series, and White errors are reported alongside.
+  
+  The 60-session block t stays as a cross-check.
+- **The hurdle as a p-value.** `tHurdle()` is turned into its two-sided p-value. For the block cross-check that p is
+  converted back to a t under t(n_blocks − 1), because with about 15 blocks t = 3 is only p ≈ 0.01. Every test also
+  reports the minimum detectable effect: the hurdle times the SE.
+- **Deflated Sharpe ratio (Bailey & López de Prado 2014)** on the daily PREMIUM chase series. The number of trials is
+  every registered variant × 2 verdicts × 2 fallbacks × 3 wait lengths. PBO is deferred until about 20 synchronous
+  variants exist.
+- **Promotion** needs both the daily-series t and the block t to clear their hurdles, on train **and** test.
+- **Diagnostics only:**
+  - `edge_chase` and `edge_skip` at horizons W+5, 40 and 60 sessions;
+  - edges and fill timing split by fill week (1, 2, 3–4);
+  - PREMIUM's buy-now excess by horizon, reported as the headline measure of the winner side.
 
 Nothing should read the shadow log to make a trade decision until all of the following hold:
 

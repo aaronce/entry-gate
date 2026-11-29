@@ -11,6 +11,7 @@ export const VARIANTS_TRIED: readonly Variant[] = [
   { id: "v0-uncalibrated", date: "2026-11-27", note: "five ramps, weights 0.30/0.20/0.20/0.15/0.15, cut-offs 35/60, touch fills" },
   { id: "v1-uncalibrated", date: "2026-11-29", note: "moving-average components down-weighted: 0.10/0.10/0.25/0.25/0.30; trade-through fills (10 bps)" },
   { id: "v1-wait-5-10", date: "2026-11-29", note: "evaluation only: wait-length sensitivity at 5 and 10 sessions beside the 20-session default (full-text review: reversal lasts ~1-2 weeks)" },
+  { id: "v1-p5-cell", date: "2026-11-29", note: "P5 conditional cell: top-decile run5_atr AND top-tercile VIX AND no news in 5 sessions AND sector-relative 5-day return > 0" },
 ];
 
 /** Untouched test period: replays report it separately; nothing may be tuned on it (design.md §7). */
