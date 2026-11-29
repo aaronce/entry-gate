@@ -1,6 +1,6 @@
 import type { Bar } from "./indicators.ts";
 import { computeAnchors, evaluateWithAnchors } from "./premium.ts";
-import { edgeHorizons, fillWeek, p5Cell, replayTicker, scoreDecision, spyCloses, splitSummary, stat, summarise, DEFAULT_REPLAY, type DecisionOutcome } from "./replay.ts";
+import { edgeHorizons, fillWeek, nearestDepth, p5Cell, placeboDid, replayTicker, scoreDecision, spyCloses, splitSummary, stat, summarise, DEFAULT_REPLAY, type DecisionOutcome } from "./replay.ts";
 import { barsFromCloses, flatThenRally, sessions, walk } from "./test-helpers.ts";
 
 const OPTS = { waitSessions: 3, horizon: 6 };
@@ -166,7 +166,7 @@ describe("summarise", () => {
     expect(s.component_correlations!.matrix[0][0]).toBe(1);
     expect(Object.keys(s.verdict_rate_by_year).length).toBeGreaterThan(0);
     expect(Object.keys(s.verdict_rate_by_vix!).sort()).toEqual(["a <15", "b 15-20", "c 20-30", "d >=30"]);
-    expect(s.preregistered.map((p) => p.id)).toEqual(["P1", "P2", "P3", "P4", "P5"]);
+    expect(s.preregistered.map((p) => p.id)).toEqual(["P1", "P2", "P3", "P4", "P5", "P6"]);
     expect(s.promotion.t_hurdle).toBeGreaterThanOrEqual(3);
     expect(s.by_verdict.PREMIUM.fill_sensitivity.map((r) => r.through_bps)).toEqual([0, 10, 25, 50]);
     expect(s.by_verdict.FAIR.excess_by_horizon[5].n).toBeGreaterThan(0);
@@ -290,6 +290,55 @@ describe("summary blocks for E1-E3, E5, E6, E8", () => {
     expect(s.promotion.p_hurdle).toBeCloseTo(0.0027, 4);
     expect(s.promotion.premium_daily_dsr).not.toBeNull();
     expect(s.promotion.passes).toBe(false);
+  });
+});
+
+describe("P6 placebo (difference-in-differences)", () => {
+  const rows: [number, number, number, number][] = [
+    [100, 101, 99, 100], [101, 102, 100, 101], [101, 101, 98, 99], [99, 100, 98, 99],
+    [99, 100, 98, 100], [100, 104, 100, 103], [103, 111, 103, 110],
+  ];
+  it("runs the same wait at each ATR depth below the price", () => {
+    const bars = hand(rows);
+    const s = scoreDecision(bars, flatSpy(bars), 0, 100, OPTS, null, { placebo: { atr: 1 } })!;
+    expect(Object.keys(s.placebo!).map(Number).sort((a, b) => a - b)).toEqual([0.5, 1, 1.5, 2, 3, 4, 6]);
+    // 0.5 ATR: limit 99.5, first trade-through on t+2 (low 98), filled at the limit.
+    expect(s.placebo![0.5].chase).toBeCloseTo(110 / 99.5 - 110 / 101, 6);
+    // 6 ATR: limit 94, never reached -> chase at open[t+4] = 99.
+    expect(s.placebo![6].chase).toBeCloseTo(110 / 99 - 110 / 101, 6);
+    expect(s.placebo_paths![1].values).toHaveLength(6);
+  });
+
+  it("nets the matched placebo off per calendar block", () => {
+    const mk = (verdict: "PREMIUM" | "FAIR", date: string, over: Partial<DecisionOutcome>): DecisionOutcome => ({
+      date, verdict, price: 1, zone_high: 1, components: null, filled: false, sessions_to_fill: null, edge_chase: 0,
+      edge_skip: 0, r_now: 0, excess_now: 0, excess: {}, excess_sector: null, timing_vs_window: null, fill_sensitivity: {},
+      wait_sensitivity: {}, edge_by_horizon: {}, vix: null, news5: null, ret5_ex_sector: null, ...over,
+    });
+    const dates = ["2024-01-02", "2024-05-01", "2024-09-02"];
+    const prem = dates.map((d, i) => mk("PREMIUM", d, { edge_chase: 0.02 + i * 0.001, depth_atr: 1.1 }));
+    const fair = dates.map((d) => mk("FAIR", d, { placebo: { 1: { chase: 0.01, skip: 0.01 }, 2: { chase: 0.5, skip: 0.5 } } }));
+    const r = placeboDid(prem, fair)!;
+    expect(r.weights).toEqual({ 1: 1 }); // 1.1 ATR snaps to 1; depth 2 gets no weight
+    expect(r.did_block.n_blocks).toBe(3);
+    expect(r.did_block.mean_bps).toBe(110); // (200+210+220)/3 - 100
+    expect(r.placebo_edge_chase.mean_bps).toBe(100);
+    expect(placeboDid(prem, [])).toBeNull();
+    expect(nearestDepth(2.6)).toBe(3);
+    expect(nearestDepth(0.1)).toBe(0.5);
+  });
+
+  it("appears in the summary, feeds P6, and promotion requires it", () => {
+    const closes = [...walk(300, 11, 100, 0.0008, 0.02), ...flatThenRally(80, 12, 0.25, 4).map((c) => c * 1.3)];
+    const bars = barsFromCloses(closes);
+    const spy = spyCloses(barsFromCloses(walk(closes.length, 99, 400, 0.0004, 0.01)));
+    const s = summarise(replayTicker(bars, spy, DEFAULT_REPLAY));
+    expect(s.by_verdict.FAIR.placebo).toBeNull();
+    const p = s.by_verdict.PREMIUM.placebo!;
+    expect(Object.values(p.weights).reduce((a, b) => a + b, 0)).toBeCloseTo(1, 2);
+    expect(p.did_daily!.n_days).toBeGreaterThan(0);
+    expect(s.preregistered.find((x) => x.id === "P6")!.detail).toMatch(/DiD/);
+    expect(s.promotion.premium_did_t_nw).toBe(p.did_daily!.t_nw);
   });
 });
 

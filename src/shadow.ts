@@ -201,7 +201,11 @@ export function scoreLog(
       sector = sectorCloses.get(l.sector_etf)!;
     }
     if (!datesByTicker.has(l.ticker)) datesByTicker.set(l.ticker, bars.map(day));
-    const s = scoreDecision(bars, spy, t, l.zone_high, opts, sector, { dates: datesByTicker.get(l.ticker), paths: l.verdict !== "FAIR" });
+    const atr = typeof l.levels?.atr14 === "number" && l.levels.atr14 > 0 ? l.levels.atr14 : null;
+    const fair = l.verdict === "FAIR";
+    const s = scoreDecision(bars, spy, t, l.zone_high, opts, sector, {
+      dates: datesByTicker.get(l.ticker), paths: !fair, placebo: fair && atr ? { atr } : undefined,
+    });
     if (!s) {
       pending++;
       continue;
@@ -210,6 +214,7 @@ export function scoreLog(
       ticker: l.ticker, date: l.as_of, verdict: l.verdict, price: l.price, zone_high: l.zone_high, bought: l.bought,
       components: lineComponents(l), vix: typeof l.vix_close === "number" ? l.vix_close : null,
       news5: lineNews5(l), ret5_ex_sector: lineRet5ExSector(l),
+      depth_atr: !fair && atr ? (l.price - l.zone_high) / atr : null,
       params_version: l.params_version ?? "unknown", ...s,
     });
   }

@@ -23,11 +23,16 @@ function part(title: string, s: any): string[] {
   out.push(`| ${hs.map((h) => `${h} sessions`).join(" | ")} |`, `|${hs.map(() => "---").join("|")}|`, `| ${hs.map((h) => n(s.headline.premium_minus_fair_bps[h])).join(" | ")} |`, "");
   const p = v.PREMIUM;
   out.push("**PREMIUM wait length** (edge_chase): " + (p.wait_sensitivity ?? []).map((w: any) => `${w.wait_sessions}d ${bpsT(w.edge_chase)}`).join("; "));
+  const pd = p.placebo;
+  if (pd) {
+    out.push("", `**Placebo control (P6)**: PREMIUM wait edge minus the same wait on FAIR at matched depth (weights ${JSON.stringify(pd.weights)}): ` +
+      `placebo edge ${bpsT(pd.placebo_edge_chase)}; **net ${bpsT(pd.did_block)}**; daily ${dayT(pd.did_daily)}.`);
+  }
   out.push("", "**PREMIUM by fill week** (edge_chase): " + Object.entries(p.by_fill_week ?? {}).map(([k, w]: any) => `${k} ${bpsT(w.edge_chase)}`).join("; "));
   out.push("", "**Pre-registered predictions**", "", "| | Claim | Data agree? | Detail |", "|---|---|---|---|");
   for (const q of s.preregistered ?? []) out.push(`| ${q.id} | ${q.claim} | ${q.observed === null ? "not enough data" : q.observed ? "yes" : "**no**"} | ${q.detail} |`);
   const pr = s.promotion ?? {};
-  out.push("", `**Promotion (design.md §7): ${pr.passes ? "PASSES" : "not met"}.** Daily NW t ${n(pr.premium_daily_t_nw)} vs hurdle ${n(pr.t_hurdle)} (p ${n(pr.p_hurdle)}); block t ${n(pr.premium_edge_chase_t)} vs ${n(pr.t_required_blocks)} on ${n(pr.premium_edge_chase_n_blocks)} blocks; DSR ${n(pr.premium_daily_dsr)}; minimum detectable effect ${n(pr.mde_blocks_bps)} bps per decision / ${n(pr.mde_daily_bps_day)} bps per day; PREMIUM below FAIR: ${n(pr.premium_excess_below_fair)}.`, "");
+  out.push("", `**Promotion (design.md §7): ${pr.passes ? "PASSES" : "not met"}.** Daily NW t ${n(pr.premium_daily_t_nw)} (net of placebo ${n(pr.premium_did_t_nw)}) vs hurdle ${n(pr.t_hurdle)} (p ${n(pr.p_hurdle)}); block t ${n(pr.premium_edge_chase_t)} vs ${n(pr.t_required_blocks)} on ${n(pr.premium_edge_chase_n_blocks)} blocks; DSR ${n(pr.premium_daily_dsr)}; minimum detectable effect ${n(pr.mde_blocks_bps)} bps per decision / ${n(pr.mde_daily_bps_day)} bps per day; PREMIUM below FAIR: ${n(pr.premium_excess_below_fair)}.`, "");
   return out;
 }
 

@@ -30,6 +30,8 @@ export const HORIZONS = [5, 20, 60, 120, 250] as const;
 export const FILL_THROUGH_SENSITIVITY_BPS = [0, 10, 25, 50] as const;
 /** Wait lengths reported alongside the main one: the verified literature supports waiting ~1-2 weeks at most (design.md §2). */
 export const WAIT_SENSITIVITY_SESSIONS = [5, 10, 20] as const;
+/** P6 placebo: limit depths below the price, in ATRs, applied to FAIR decisions (design.md §7). */
+export const PLACEBO_DEPTHS_ATR = [0.5, 1, 1.5, 2, 3, 4, 6] as const;
 export const COMPONENT_KEYS: readonly ComponentKey[] = ["ext_ema20_atr", "ext_sma50_atr", "rsi14", "z20", "run5_atr"];
 export const VERDICTS: readonly Verdict[] = ["FAIR", "STRETCHED", "PREMIUM"];
 /** ~60 sessions in calendar days: the block length for clustered statistics. */
@@ -88,6 +90,11 @@ export interface DecisionOutcome extends FillResult {
   /** Daily paired-return paths (wait arm minus buy-now), for the calendar-time series (E1). Only for wait verdicts. */
   path_chase?: DailyPath;
   path_skip?: DailyPath;
+  /** Wait verdicts: zone depth below the price in ATRs (for matching the P6 placebo). */
+  depth_atr?: number | null;
+  /** FAIR only (P6): the same wait mechanics with a limit k ATRs below the price, per k in PLACEBO_DEPTHS_ATR. */
+  placebo?: Record<number, { chase: number; skip: number }>;
+  placebo_paths?: Record<number, DailyPath>;
   vix: number | null;
   /** P5 cell inputs (design.md §7): news in the 5 sessions to the decision, and the 5-day return net of the sector ETF. */
   news5: boolean | null;
@@ -133,7 +140,7 @@ export function scoreDecision(
   bars: Bar[], spy: Closes, t: number, zoneHigh: number,
   opts: Pick<ReplayOptions, "waitSessions" | "horizon"> & Partial<Pick<ReplayOptions, "fillThroughBps">>,
   sector?: Closes | null,
-  more: { dates?: readonly string[]; paths?: boolean } = {},
+  more: { dates?: readonly string[]; paths?: boolean; placebo?: { atr: number } } = {},
 ): Omit<DecisionOutcome, "verdict" | "price" | "zone_high" | "date" | "components" | "vix" | "ticker" | "news5" | "ret5_ex_sector"> | null {
   const { waitSessions: W, horizon: H } = opts;
   const through = opts.fillThroughBps ?? DEFAULT_REPLAY.fillThroughBps;
@@ -180,17 +187,16 @@ export function scoreDecision(
     edge_by_horizon[h] = { chase: r.edge_chase, skip: r.edge_skip };
   }
 
-  let path_chase: DailyPath | undefined;
-  let path_skip: DailyPath | undefined;
-  if (more.paths) {
-    const dates = more.dates ?? bars.map(day);
-    const spyR = (k: number) => {
-      const a = at(spy, k - 1);
-      const b = at(spy, k);
-      return a && b ? b / a - 1 : 0;
-    };
-    const f = main.filled ? main.fillDay : t + W + 1;
-    const F = main.filled ? main.fill : bars[t + W + 1].o;
+  const dates = more.dates ?? (more.paths || more.placebo ? bars.map(day) : []);
+  const spyR = (k: number) => {
+    const a = at(spy, k - 1);
+    const b = at(spy, k);
+    return a && b ? b / a - 1 : 0;
+  };
+  /** Daily (wait arm − buy now) for one simulated wait; `skip` keeps unfilled money in SPY to the horizon. */
+  const pathsFor = (w: { filled: boolean; fillDay: number; fill: number }) => {
+    const f = w.filled ? w.fillDay : t + W + 1;
+    const F = w.filled ? w.fill : bars[t + W + 1].o;
     const chase = new Float32Array(H);
     const skip = new Float32Array(H);
     for (let j = 0; j < H; j++) {
@@ -198,10 +204,26 @@ export function scoreDecision(
       const now = j === 0 ? bars[k].c / bars[k].o - 1 : bars[k].c / bars[k - 1].c - 1;
       const inStock = k < f ? spyR(k) : k === f ? bars[k].c / F - 1 : bars[k].c / bars[k - 1].c - 1;
       chase[j] = inStock - now;
-      skip[j] = (main.filled ? inStock : spyR(k)) - now;
+      skip[j] = (w.filled ? inStock : spyR(k)) - now;
     }
-    path_chase = { dates, offset: t + 1, values: chase };
-    path_skip = { dates, offset: t + 1, values: skip };
+    return { chase: { dates, offset: t + 1, values: chase } as DailyPath, skip: { dates, offset: t + 1, values: skip } as DailyPath };
+  };
+  let path_chase: DailyPath | undefined;
+  let path_skip: DailyPath | undefined;
+  if (more.paths) ({ chase: path_chase, skip: path_skip } = pathsFor(main));
+
+  let placebo: DecisionOutcome["placebo"];
+  let placebo_paths: DecisionOutcome["placebo_paths"];
+  if (more.placebo && more.placebo.atr > 0) {
+    placebo = {};
+    placebo_paths = {};
+    for (const k of PLACEBO_DEPTHS_ATR) {
+      const L = bars[t].c - k * more.placebo.atr;
+      if (!(L > 0)) continue;
+      const w = simulateWait(bars, t, L, W, H, through, growth, rNow, spyEnd);
+      placebo[k] = { chase: w.edge_chase, skip: w.edge_skip };
+      placebo_paths[k] = pathsFor(w).chase;
+    }
   }
 
   const excessVs = (m: Closes) => {
@@ -230,6 +252,7 @@ export function scoreDecision(
     wait_sensitivity,
     edge_by_horizon,
     ...(path_chase ? { path_chase, path_skip } : {}),
+    ...(placebo ? { placebo, placebo_paths } : {}),
   };
 }
 
@@ -250,7 +273,8 @@ export function replayTicker(bars: Bar[], spy: Closes, opts: ReplayOptions = DEF
     if (extras.isMember && !extras.isMember(date)) continue;
     const a = computeAnchors(bars.slice(0, t));
     const ev = evaluateWithAnchors(a, bars[t].c, opts.params);
-    const s = scoreDecision(bars, spy, t, ev.entry_zone.high, opts, extras.sector, { dates, paths: ev.verdict !== "FAIR" });
+    const fair = ev.verdict === "FAIR";
+    const s = scoreDecision(bars, spy, t, ev.entry_zone.high, opts, extras.sector, { dates, paths: !fair, placebo: fair ? { atr: a.atr14 } : undefined });
     if (!s) continue;
     // P5 replay proxy for "news": an opening gap of >= 1.5 ATR in the 5 sessions to the decision (no earnings dates here).
     let news5 = false;
@@ -271,6 +295,7 @@ export function replayTicker(bars: Bar[], spy: Closes, opts: ReplayOptions = DEF
       vix: extras.vix ? nearestOnOrBefore(extras.vix, date) : null,
       news5,
       ret5_ex_sector: ret5ExSector,
+      depth_atr: fair ? null : (bars[t].c - ev.entry_zone.high) / a.atr14,
       ...s,
     });
   }
@@ -441,6 +466,91 @@ export interface VerdictSummary {
   sessions_to_fill_hist: Record<number, number>;
   /** E6 diagnostics: chase / skip edge at shorter horizons. */
   edge_by_horizon: Record<number, { chase: Stat; skip: Stat }>;
+  /** P6: this verdict's wait edge minus the same wait on FAIR decisions at matched ATR depth. Null for FAIR. */
+  placebo: PlaceboDid | null;
+}
+
+export interface PlaceboDid {
+  /** Weight on each placebo depth k (ATRs), from this verdict's own zone depths. */
+  weights: Record<number, number>;
+  /** The matched placebo's chase edge (FAIR decisions), and this verdict's chase edge net of it. */
+  placebo_edge_chase: Stat;
+  did_block: Stat;
+  did_daily: DailyStat | null;
+}
+
+/** Snap a depth to the nearest placebo grid point. */
+export function nearestDepth(d: number): number {
+  let best: number = PLACEBO_DEPTHS_ATR[0];
+  for (const k of PLACEBO_DEPTHS_ATR) if (Math.abs(k - d) < Math.abs(best - d)) best = k;
+  return best;
+}
+
+/** P6 difference-in-differences: `xs` (one wait verdict) vs FAIR decisions run through the same wait at matched depth. */
+export function placeboDid(xs: DecisionOutcome[], fair: DecisionOutcome[]): PlaceboDid | null {
+  const depths = xs.flatMap((o) => (typeof o.depth_atr === "number" && Number.isFinite(o.depth_atr) ? [nearestDepth(o.depth_atr)] : []));
+  const fairP = fair.filter((o) => o.placebo);
+  if (!depths.length || !fairP.length) return null;
+  const weights: Record<number, number> = {};
+  for (const k of depths) weights[k] = (weights[k] ?? 0) + 1 / depths.length;
+  const ks = Object.keys(weights).map(Number);
+  /** Weighted placebo edge of a set of FAIR decisions (null if a weighted depth is missing in it). */
+  const placeboMean = (set: DecisionOutcome[]) => {
+    let acc = 0;
+    let wsum = 0;
+    for (const k of ks) {
+      const v = set.flatMap((o) => (o.placebo?.[k] ? [o.placebo[k].chase] : []));
+      if (!v.length) continue;
+      acc += weights[k] * (v.reduce((a, b) => a + b, 0) / v.length);
+      wsum += weights[k];
+    }
+    return wsum > 0 ? acc / wsum : null;
+  };
+  // Block level: one difference per calendar block that has both.
+  const byBlock = (os: DecisionOutcome[]) => {
+    const m = new Map<number, DecisionOutcome[]>();
+    for (const o of os) {
+      const b = epochBlock(o.date);
+      if (!m.has(b)) m.set(b, []);
+      m.get(b)!.push(o);
+    }
+    return m;
+  };
+  const xb = byBlock(xs);
+  const fb = byBlock(fairP);
+  const diffs: Point[] = [];
+  const placeboPts: Point[] = [];
+  for (const [b, os] of xb) {
+    const f = fb.get(b);
+    if (!f) continue;
+    const pm = placeboMean(f);
+    if (pm === null) continue;
+    const em = os.reduce((a, o) => a + o.edge_chase, 0) / os.length;
+    diffs.push({ v: em - pm, date: os[0].date });
+    placeboPts.push({ v: pm, date: os[0].date });
+  }
+  // Daily level: the verdict's daily chase series minus the weighted placebo series, on common days.
+  const own = dailySeries(xs.flatMap((o) => (o.path_chase ? [o.path_chase] : [])));
+  const per = ks.map((k) => ({ k, s: dailySeries(fairP.flatMap((o) => (o.placebo_paths?.[k] ? [o.placebo_paths[k]] : []))) }));
+  const maps = per.map(({ k, s }) => ({ k, m: new Map(s.dates.map((d, i) => [d, s.values[i]] as const)) }));
+  const d: number[] = [];
+  own.dates.forEach((date, i) => {
+    let acc = 0;
+    let wsum = 0;
+    for (const { k, m } of maps) {
+      const v = m.get(date);
+      if (v === undefined) continue;
+      acc += weights[k] * v;
+      wsum += weights[k];
+    }
+    if (wsum > 0) d.push(own.values[i] - acc / wsum);
+  });
+  return {
+    weights: Object.fromEntries(ks.sort((a, b) => a - b).map((k) => [k, Math.round(weights[k] * 1000) / 1000])),
+    placebo_edge_chase: stat(placeboPts),
+    did_block: stat(diffs),
+    did_daily: d.length ? dailyStat(d) : null,
+  };
 }
 
 export interface DecileRow {
@@ -491,6 +601,8 @@ export interface ReplaySummary {
     mde_blocks_bps: number | null;
     mde_daily_bps_day: number | null;
     premium_excess_below_fair: boolean | null;
+    /** P6: Newey-West t of the daily placebo difference-in-differences. */
+    premium_did_t_nw: number | null;
     passes: boolean;
   };
   caveats: string[];
@@ -543,6 +655,7 @@ function verdictSummary(xs: DecisionOutcome[], v: Verdict, H: number): VerdictSu
         skip: stat(waits ? pts(xs, (o) => o.edge_by_horizon?.[h]?.skip) : []),
       }]),
     ),
+    placebo: null, // filled in by summarise(), which has the FAIR decisions
   };
 }
 
@@ -633,6 +746,8 @@ export function summarise(outcomes: DecisionOutcome[], opts: ReplayOptions = DEF
   const H = opts.horizon;
   const by = {} as Record<Verdict, VerdictSummary>;
   for (const v of VERDICTS) by[v] = verdictSummary(outcomes.filter((o) => o.verdict === v), v, H);
+  const fairOutcomes = outcomes.filter((o) => o.verdict === "FAIR");
+  for (const v of ["STRETCHED", "PREMIUM"] as const) by[v].placebo = placeboDid(outcomes.filter((o) => o.verdict === v), fairOutcomes);
 
   const withComp = outcomes.filter((o) => o.components);
   const component_deciles = Object.fromEntries(COMPONENT_KEYS.map((k) => [k, deciles(outcomes, k, H)])) as Record<ComponentKey, DecileRow[]>;
@@ -680,6 +795,16 @@ export function summarise(outcomes: DecisionOutcome[], opts: ReplayOptions = DEF
     detail: `in cell ${p5.in_cell.mean_bps ?? "n/a"} bps (n=${p5.in_cell.n}, t ${p5.in_cell.t ?? "n/a"}); outside ${p5.out_of_cell.mean_bps ?? "n/a"} bps (n=${p5.out_of_cell.n}); unknown ${p5.n_unknown}`,
   });
 
+  const did = prem.placebo;
+  preregistered.push({
+    id: "P6",
+    claim: "PREMIUM's wait edge net of the matched FAIR placebo is <= 0 (no timing information beyond SPY beating the average stock)",
+    observed: did?.did_block.mean_bps === null || did?.did_block.mean_bps === undefined ? null : did.did_block.mean_bps <= 0,
+    detail: did
+      ? `DiD ${did.did_block.mean_bps ?? "n/a"} bps (block t ${did.did_block.t ?? "n/a"}, ${did.did_block.n_blocks} blocks); daily ${did.did_daily?.mean_bps_day ?? "n/a"} bps/day (NW t ${did.did_daily?.t_nw ?? "n/a"}); placebo edge ${did.placebo_edge_chase.mean_bps ?? "n/a"} bps`
+      : "no placebo decisions",
+  });
+
   const hurdle = tHurdle();
   const premT = prem.edge_chase.t;
   const premBelow = premEx === null || fairEx === null ? null : premEx < fairEx;
@@ -720,7 +845,9 @@ export function summarise(outcomes: DecisionOutcome[], opts: ReplayOptions = DEF
       mde_blocks_bps: tReqBlocks !== null && prem.edge_chase.se_bps !== null ? Math.round(tReqBlocks * prem.edge_chase.se_bps) : null,
       mde_daily_bps_day: daily?.mde_bps_day ?? null,
       premium_excess_below_fair: premBelow,
+      premium_did_t_nw: did?.did_daily?.t_nw ?? null,
       passes:
+        (did?.did_daily?.t_nw ?? -Infinity) >= hurdle &&
         premT !== null && tReqBlocks !== null && premT >= tReqBlocks &&
         daily?.t_nw !== null && daily?.t_nw !== undefined && daily.t_nw >= hurdle &&
         premBelow === true,
