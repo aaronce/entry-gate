@@ -1,4 +1,4 @@
-import { computeContext, earningsContext } from "./context.ts";
+import { computeContext, earningsContext, heatFeatures, isMonthEnd } from "./context.ts";
 import { day, type Bar } from "./indicators.ts";
 import { barsFromCloses, walk } from "./test-helpers.ts";
 
@@ -65,3 +65,54 @@ describe("earningsContext", () => {
     expect(e.sessions_since).toBeNull();
   });
 });
+
+describe("S-A features", () => {
+  const closes = Array.from({ length: 300 }, (_, i) => 100 + i * 0.1);
+  const bars = barsFromCloses(closes);
+
+  it("mad is the 21-day over the 200-day average of completed closes", () => {
+    const f = heatFeatures(bars, 140, 2, null);
+    const m21 = closes.slice(-21).reduce((a, b) => a + b, 0) / 21;
+    const m200 = closes.slice(-200).reduce((a, b) => a + b, 0) / 200;
+    expect(f.mad).toBeCloseTo(m21 / m200, 4);
+    expect(f.mad!).toBeGreaterThan(1); // a steady uptrend
+  });
+
+  it("returns and distance from the high", () => {
+    const f = heatFeatures(bars, 135, 2, null);
+    expect(f.ret21_pct).toBeCloseTo((135 / closes.at(-21)! - 1) * 100, 3);
+    expect(f.ret_2_6m_pct).toBeCloseTo((closes.at(-21)! / closes.at(-126)! - 1) * 100, 3);
+    expect(f.dist_high_252_pct).toBeCloseTo((135 / closes.at(-1)! - 1) * 100, 3); // the last completed close is the high
+  });
+
+  it("burst_net_atr nets the sector return and scales by ATR; null without a sector", () => {
+    const f = heatFeatures(bars, 130, 2, 0.01);
+    const back5 = closes.at(-5)!;
+    expect(f.burst_net_atr).toBeCloseTo(((130 - back5) - 0.01 * back5) / 2, 3);
+    expect(heatFeatures(bars, 130, 2, null).burst_net_atr).toBeNull();
+  });
+
+  it("short histories give nulls, not errors", () => {
+    const f = heatFeatures(bars.slice(0, 30), 103, 2, null);
+    expect(f.mad).toBeNull();
+    expect(f.ret_2_6m_pct).toBeNull();
+    expect(f.dist_high_252_pct).toBeNull();
+    expect(f.ret21_pct).not.toBeNull();
+    expect(f.dollar_volume_20d).toBeGreaterThan(0);
+  });
+
+  it("month_end: within the last 3 weekdays of the month", () => {
+    expect(isMonthEnd("2026-11-30")).toBe(true); // Mon, the last weekday of Nov 2026
+    expect(isMonthEnd("2026-11-26")).toBe(true); // Thu: Thu, Fri, Mon left
+    expect(isMonthEnd("2026-11-25")).toBe(false);
+    expect(isMonthEnd("2026-10-29")).toBe(true); // Thu: Thu, Fri left (Oct 31 is a Saturday)
+    expect(isMonthEnd("2026-10-27")).toBe(false); // Tue: Tue, Wed, Thu, Fri left = 4
+  });
+
+  it("the live context carries the features and the month-end flag", () => {
+    const c = computeContext(bars.slice(0, -1), bars.at(-1)!.c, 2, { session: day(bars.at(-1)!) });
+    expect(c.features.mad).not.toBeNull();
+    expect(typeof c.month_end).toBe("boolean");
+  });
+});
+

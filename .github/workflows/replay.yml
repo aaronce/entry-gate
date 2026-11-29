@@ -5,6 +5,11 @@ name: replay
 on:
   workflow_dispatch:
     inputs:
+      mode:
+        description: replay = the indicator replay; study = the registered studies S-D, S-C, S-E (design.md section 9)
+        type: choice
+        options: [replay, study]
+        default: replay
       years:
         description: Years of history (Alpaca bars start in 2016)
         default: "9"
@@ -56,7 +61,28 @@ jobs:
           [[ "$FILL" =~ ^[0-9]{1,3}$ ]] || { echo "::error::fill_through_bps must be a whole number"; exit 1; }
           [[ "$TICKERS" =~ ^[A-Za-z0-9.\ ]*$ ]] || { echo "::error::tickers may contain only letters, digits, dots and spaces"; exit 1; }
 
+      - name: Study
+        if: inputs.mode == 'study'
+        env:
+          ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+          ALPACA_DATA_FEED: sip
+          # The status-quo entry cap is a private parameter: read from a repository secret, never from an input
+          # (inputs are shown on public run pages) and never written to the output.
+          STUDY_CAP_BPS: ${{ secrets.STUDY_CAP_BPS }}
+          NODE_OPTIONS: --max-old-space-size=10240
+          YEARS: ${{ inputs.years }}
+          TICKERS: ${{ inputs.tickers }}
+        run: |
+          set -o pipefail
+          # shellcheck disable=SC2086 # TICKERS is validated above and intentionally word-split
+          node src/cli.ts study $TICKERS \
+            --membership universe/sp500_membership.csv \
+            --sectors universe/sp500-members.json \
+            --years "$YEARS" > study.json
+
       - name: Replay
+        if: inputs.mode == 'replay'
         env:
           ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
           ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
@@ -78,12 +104,16 @@ jobs:
       - name: Summary
         if: always()
         run: |
-          if [ -s replay.json ]; then node src/replay-report.ts replay.json >> "$GITHUB_STEP_SUMMARY"; else echo "No replay output." >> "$GITHUB_STEP_SUMMARY"; fi
+          if [ "${{ inputs.mode }}" = "study" ]; then
+            if [ -s study.json ]; then node src/study-report.ts study.json >> "$GITHUB_STEP_SUMMARY"; else echo "No study output." >> "$GITHUB_STEP_SUMMARY"; fi
+          elif [ -s replay.json ]; then node src/replay-report.ts replay.json >> "$GITHUB_STEP_SUMMARY"; else echo "No replay output." >> "$GITHUB_STEP_SUMMARY"; fi
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: replay
-          path: replay.json
+          name: ${{ inputs.mode }}
+          path: |
+            replay.json
+            study.json
           if-no-files-found: ignore
           retention-days: 90

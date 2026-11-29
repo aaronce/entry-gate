@@ -16,6 +16,7 @@ import { PARAMS_VERSION } from "./premium.ts";
 import { DEFAULT_REPLAY, closesOf, replayTicker, splitSummary, type DecisionOutcome } from "./replay.ts";
 import { isMemberOn, parseMembershipCsv, parseSectorMap, tickersInWindow } from "./universe.ts";
 import { TEST_FROM } from "./variants.ts";
+import { analyzeStudy, sampleDatesOf, studyTicker, type Rec } from "./study.ts";
 import { parseRecordInput, record, report } from "./shadow.ts";
 import { normaliseTicker, snapshot } from "./service.ts";
 import { isMain } from "./is-main.ts";
@@ -42,7 +43,7 @@ function flags(argv: string[]) {
   return { pos, f };
 }
 
-const USAGE = "Usage: cli.ts snapshot TICKER... [--history] [--as-of YYYY-MM-DD] | record '<json>' | report | replay [TICKER...] [--years N] [--every N] [--membership CSV] [--sectors JSON] [--test-from DATE] [--fill-through-bps N] [--no-vix]";
+const USAGE = "Usage: cli.ts snapshot TICKER... [--history] [--as-of YYYY-MM-DD] | record '<json>' | report | study [TICKER...] [--years N] [--membership CSV] [--sectors JSON] [--test-from DATE] [--cap-bps N] | replay [TICKER...] [--years N] [--every N] [--membership CSV] [--sectors JSON] [--test-from DATE] [--fill-through-bps N] [--no-vix]";
 
 export async function main(argv = process.argv.slice(2)) {
   loadEnv();
@@ -136,6 +137,70 @@ export async function main(argv = process.argv.slice(2)) {
     if (spells) notes.push(`${coverage.no_bars.length} universe names had no bars from the data source (delisted or renamed): survivorship is reduced, not removed; delisting returns are not included`);
     if (coverage.errors.length) notes.push(`INCOMPLETE: ${coverage.errors.length} of ${coverage.requested} tickers failed to fetch after retries; results are biased towards the names that loaded. Do not interpret this run.`);
     return print({ params_version: PARAMS_VERSION, window: [windowFrom, windowTo], coverage, notes, ...splitSummary(all, testFrom, opts, PARAMS_VERSION) });
+  }
+  if (sub === "study") {
+    // Registered studies S-D, S-C, S-E (design.md §9). The status-quo cap comes from --cap-bps or $STUDY_CAP_BPS
+    // (a repository secret in CI); it is never written to the output.
+    const { pos, f } = flags(rest);
+    const years = Number(f.years ?? 9);
+    const testFrom = typeof f["test-from"] === "string" ? f["test-from"] : TEST_FROM;
+    const capRaw = typeof f["cap-bps"] === "string" ? f["cap-bps"] : process.env.STUDY_CAP_BPS;
+    const capBps = capRaw !== undefined && capRaw !== "" && Number.isFinite(Number(capRaw)) ? Number(capRaw) : null;
+    const sessions = Math.ceil(years * 252) + 60 + 60 + 250;
+    const spyBars = await md.dailyBars("SPY", sessions);
+    if (spyBars.length === 0) throw new Error("no SPY bars");
+    const spy = closesOf(spyBars);
+    const windowFrom = day(spyBars[0]);
+    const windowTo = day(spyBars[spyBars.length - 1]);
+    const spells = typeof f.membership === "string" ? parseMembershipCsv(fs.readFileSync(f.membership, "utf8")) : null;
+    const sectorOf = typeof f.sectors === "string" ? parseSectorMap(JSON.parse(fs.readFileSync(f.sectors, "utf8"))) : new Map<string, string>();
+    const tickers = pos.length ? pos.map(normaliseTicker) : spells ? tickersInWindow(spells, windowFrom, windowTo) : [];
+    if (tickers.length === 0) throw new Error(USAGE);
+    const notes: string[] = [];
+    let vix: Map<string, number> | null = null;
+    try {
+      vix = await fetchVixCloses();
+    } catch (e: any) {
+      notes.push(`VIX unavailable: ${e?.message ?? e}`);
+    }
+    if (capBps === null) notes.push("No status-quo cap supplied: arm A and the B-A headline were not computed.");
+    const sampleDates = sampleDatesOf(spyBars);
+    const sectorCloses = new Map<string, Map<string, number>>();
+    const sectorFor = async (etf: string | undefined) => {
+      if (!etf) return null;
+      if (!sectorCloses.has(etf)) sectorCloses.set(etf, closesOf(await md.dailyBars(etf, sessions)));
+      return sectorCloses.get(etf)!;
+    };
+    const all: Rec[] = [];
+    const coverage = { requested: tickers.length, studied: 0, no_bars: [] as string[], too_short: [] as string[], errors: [] as string[] };
+    const t0 = Date.now();
+    for (const [i, t] of tickers.entries()) {
+      if (i % 25 === 0 || i === tickers.length - 1) console.error(`[study] ${i}/${tickers.length} tickers, ${all.length} decisions, ${Math.round((Date.now() - t0) / 1000)}s`);
+      let bars: Bar[];
+      try {
+        bars = await md.dailyBars(t, sessions);
+      } catch (e: any) {
+        coverage.errors.push(`${t}: ${e?.message ?? e}`);
+        continue;
+      }
+      if (bars.length === 0) {
+        coverage.no_bars.push(t);
+        continue;
+      }
+      if (bars.length <= 60 + 60) {
+        coverage.too_short.push(t);
+        continue;
+      }
+      const recs = studyTicker(t, bars, {
+        spy, sector: await sectorFor(sectorOf.get(t)), vix, sampleDates, capBps, testFrom,
+        isMember: spells ? (d) => isMemberOn(spells, t, d) : undefined,
+      });
+      if (recs.length) coverage.studied++;
+      for (const r of recs) all.push(r);
+    }
+    console.error(`[study] ${tickers.length}/${tickers.length} tickers, ${all.length} decisions; analysing`);
+    if (coverage.errors.length) notes.push(`INCOMPLETE: ${coverage.errors.length} of ${coverage.requested} tickers failed to fetch after retries; do not interpret this run.`);
+    return print({ params_version: PARAMS_VERSION, window: [windowFrom, windowTo], coverage, notes, ...analyzeStudy(all, { testFrom }) });
   }
   throw new Error(USAGE);
 }

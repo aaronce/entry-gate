@@ -104,7 +104,7 @@ export interface DecisionOutcome extends FillResult {
 /** Horizons for the E6 edge diagnostics, given the wait length and the main horizon. */
 export const edgeHorizons = (W: number, H: number) => [...new Set([W + 5, 40, H])].filter((h) => h >= W + 1 && h <= H).sort((a, b) => a - b);
 
-function simulateWait(bars: Bar[], t: number, L: number, W: number, H: number, throughBps: number, growth: (a: number, b: number) => number, rNow: number, spyEnd: number): FillResult & { fillDay: number; fill: number } {
+export function simulateWait(bars: Bar[], t: number, L: number, W: number, H: number, throughBps: number, growth: (a: number, b: number) => number, rNow: number, spyEnd: number): FillResult & { fillDay: number; fill: number } {
   const threshold = L * (1 - throughBps / 1e4);
   const end = t + H;
   const endClose = bars[end].c;
@@ -342,7 +342,7 @@ export interface Stat {
 }
 
 const bps = (x: number) => Math.round(x * 1e4);
-const epochBlock = (date: string) => Math.floor(new Date(`${date}T00:00:00Z`).getTime() / 86_400_000 / BLOCK_DAYS);
+export const epochBlock = (date: string) => Math.floor(new Date(`${date}T00:00:00Z`).getTime() / 86_400_000 / BLOCK_DAYS);
 
 function rng(seed: number) {
   let a = seed >>> 0;

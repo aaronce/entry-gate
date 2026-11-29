@@ -331,6 +331,18 @@ does better. The caller's own details live with the caller; only the generic des
 - **Decision rule.** Keep the status quo unless `B - A` (or the best pre-named arm in the top VIX tercile) clears the
   hurdle in train and test. Changing any caller's entry rule is that caller's decision.
 
+### Amendments (written before the first run of S-D, S-C or S-E)
+- **S-E decision rule.** The clause "or the best pre-named arm in the top VIX tercile" is **void**: no arm other than
+  `B - A` was named, and one cannot be named after seeing results. Only `B - A` can change the recommendation.
+- **S-E status-quo cap.** `c` is read from the `STUDY_CAP_BPS` secret in CI and is never printed. If it is absent the
+  run still completes: arm A and the `B - A` headline are reported as not computed, and the S-E decision is "keep the
+  status quo".
+- **Decision rules are applied mechanically.** `src/study-report.ts` evaluates them from the output: a headline passes
+  only if both its daily Newey-West t and its block t reach the hurdle, in train **and** test.
+- **Tercile cut points** (VIX, relative volume) come from train-period decisions only.
+- **Boundary rule for events.** The top group is `x >= p90`, the placebo group `p10 < x < p90`; the name exactly at
+  `p10` belongs to neither.
+
 ### Option (b): retirement
 If S-C's headline fails in both periods, retire the verdict (set `ENTRY_PREMIUM_DISABLED=1`, stop developing the
 score). The service and the descriptive context fields stay, as a record of how stretched S&P 500 names behave.

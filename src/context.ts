@@ -34,7 +34,56 @@ export interface EarningsContext {
   gap_atr: number | null;
 }
 
+/** Shadow-only features registered as study S-A (design.md §9). All use completed bars plus the judged price `p`. */
+export interface Features {
+  /** 21-day average over 200-day average of completed closes (the slow trend of Avramov, Kaplanski & Subrahmanyam). */
+  mad: number | null;
+  /** Return from 21 completed sessions back to p. */
+  ret21_pct: number | null;
+  /** Return from 126 to 21 sessions back (the intermediate-term trend). */
+  ret_2_6m_pct: number | null;
+  /** p against the highest close of the last 252 completed sessions. */
+  dist_high_252_pct: number | null;
+  /** 5-day return net of the sector ETF's, scaled by the stock's ATR and the 5-sessions-back close; null without a sector. */
+  burst_net_atr: number | null;
+  /** Average daily dollar volume over 20 completed sessions (volume x close). */
+  dollar_volume_20d: number;
+}
+
+const mean_ = (v: number[]) => v.reduce((a, b) => a + b, 0) / v.length;
+
+/** Pure: the S-A features at judged price `p` from completed `bars`. `sectorRet5` is the sector ETF's 5-day return (fraction). */
+export function heatFeatures(bars: Bar[], p: number, atr14: number, sectorRet5: number | null): Features {
+  const n = bars.length;
+  const c = (k: number) => bars[n - k].c; // k sessions back (1 = the latest completed bar)
+  const ma = (m: number) => mean_(bars.slice(-m).map((b) => b.c));
+  const back5 = n >= 5 ? c(5) : null;
+  return {
+    mad: n >= 200 ? round(ma(21) / ma(200), 4) : null,
+    ret21_pct: n >= 21 ? pct(p / c(21) - 1) : null,
+    ret_2_6m_pct: n >= 126 ? pct(c(21) / c(126) - 1) : null,
+    dist_high_252_pct: n >= 252 ? pct(p / Math.max(...bars.slice(-252).map((b) => b.c)) - 1) : null,
+    burst_net_atr: back5 !== null && sectorRet5 !== null && atr14 > 0 ? round(((p - back5) - sectorRet5 * back5) / atr14, 3) : null,
+    dollar_volume_20d: Math.round(mean_(bars.slice(-20).map((b) => b.c * b.v))),
+  };
+}
+
+/** True when `date` is within the last 3 weekdays of its month (holidays ignored). */
+export function isMonthEnd(date: string): boolean {
+  const d = new Date(`${date}T00:00:00Z`);
+  let weekdaysLeft = 0;
+  const month = d.getUTCMonth();
+  for (let x = new Date(d); x.getUTCMonth() === month; x.setUTCDate(x.getUTCDate() + 1)) {
+    const wd = x.getUTCDay();
+    if (wd !== 0 && wd !== 6) weekdaysLeft++;
+  }
+  // weekdaysLeft counts `date` itself if it is a weekday: the last weekday has 1, the third from last has 3.
+  return weekdaysLeft <= 3;
+}
+
 export interface Context {
+  features: Features;
+  month_end: boolean;
   ret5_pct: number;
   spy_ret5_pct: number | null;
   sector_etf: string | null;
@@ -100,6 +149,8 @@ export function computeContext(
   if (ratio === null) notes.push("fewer than 250 sessions: no volume ratio");
 
   return {
+    features: heatFeatures(completed, p, atr14, secRet),
+    month_end: isMonthEnd(opts.session),
     ret5_pct: pct(ret5),
     spy_ret5_pct: spyRet === null ? null : pct(spyRet),
     sector_etf: opts.sector?.symbol ?? null,
