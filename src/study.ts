@@ -492,6 +492,39 @@ function entryBlock(rs: Rec[], opts: StudyOptions) {
   return { n: rs.length, arms, headline_B_minus_A: headline, against_A };
 }
 
+/** One-day moves beyond this (fraction) in an S&P 500 stock are treated as suspect prices, not returns. */
+export const BIG_DAY = 0.5;
+
+/** Data-quality report: decisions whose daily paths or returns contain implausible values, worst first. */
+export function dataQuality(all: Rec[]) {
+  const worst = (v: Float32Array) => {
+    let m = 0;
+    let at = -1;
+    for (let j = 0; j < v.length; j++) {
+      const a = Math.abs(v[j]);
+      if (Number.isFinite(a) && a > m) {
+        m = a;
+        at = j;
+      }
+    }
+    return { m, at };
+  };
+  const rows = all.map((r) => {
+    const a = worst(r.pBA.values);
+    const b = worst(r.pD5.values);
+    const big = a.m >= b.m ? a : b;
+    const d = r.pD5.dates;
+    return { ticker: r.ticker, date: r.date, max_abs_daily_path: Math.round(big.m * 1e4) / 1e4, day: big.at >= 0 ? d[r.pD5.offset + big.at] : null, max_abs_r60: Math.max(...Array.from(r.rDelay).map(Math.abs).filter(Number.isFinite), 0) };
+  });
+  const bad = rows.filter((x) => x.max_abs_daily_path >= BIG_DAY || x.max_abs_r60 > 5);
+  return {
+    n_decisions: all.length,
+    n_suspect: bad.length,
+    suspect_tickers: [...new Set(bad.map((x) => x.ticker))].sort(),
+    worst: rows.sort((a, b) => b.max_abs_daily_path - a.max_abs_daily_path).slice(0, 10),
+  };
+}
+
 export function analyzeStudy(all: Rec[], optsIn: Partial<StudyOptions> = {}) {
   const testFrom = optsIn.testFrom ?? TEST_FROM;
   const train = all.filter((r) => r.date < testFrom);
@@ -511,6 +544,6 @@ export function analyzeStudy(all: Rec[], optsIn: Partial<StudyOptions> = {}) {
     delay: delayBlock(rs, opts),
     entry: entryBlock(rs, opts),
   });
-  const result = { options: { ...opts, hurdle: tHurdle(), arms_registered: totalArms() }, train: period(train), test: period(all.filter((r) => r.date >= testFrom)) };
+  const result = { data_quality: dataQuality(all), options: { ...opts, hurdle: tHurdle(), arms_registered: totalArms() }, train: period(train), test: period(all.filter((r) => r.date >= testFrom)) };
   return result;
 }

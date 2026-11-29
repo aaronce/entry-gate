@@ -68,6 +68,9 @@ export function studyMarkdown(r: any): string {
     `## entry-gate registered studies — ${n(r.params_version)}`,
     "",
     ...((c.errors?.length ?? 0) > 0 ? [`> **INCOMPLETE RUN: ${c.errors.length} of ${n(c.requested)} tickers failed to fetch.** Do not interpret this run.`, ""] : []),
+    ...(r.data_quality && r.data_quality.n_suspect > 0
+      ? [`> **DATA QUALITY: ${r.data_quality.n_suspect} of ${r.data_quality.n_decisions} decisions contain a one-day move of at least 50% or a 60-session return above 500%** (tickers: ${r.data_quality.suspect_tickers.slice(0, 15).join(", ")}${r.data_quality.suspect_tickers.length > 15 ? ", ..." : ""}). Daily-series statistics are unreliable until these are explained.`, ""]
+      : []),
     `Window ${n(r.window?.[0])} to ${n(r.window?.[1])}; test from ${n(r.options?.testFrom)}. ${n(c.studied)} of ${n(c.requested)} tickers studied. Hurdle t ${n(hurdle)} over ${n(r.options?.arms_registered)} registered arms.`,
     ...(r.notes?.length ? ["", ...r.notes.map((x: string) => `- ${x}`)] : []),
     "",
