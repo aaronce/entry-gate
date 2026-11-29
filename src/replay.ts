@@ -27,6 +27,8 @@ import { tHurdle, VARIANTS_TRIED } from "./variants.ts";
 
 export const HORIZONS = [5, 20, 60, 120, 250] as const;
 export const FILL_THROUGH_SENSITIVITY_BPS = [0, 10, 25, 50] as const;
+/** Wait lengths reported alongside the main one: the verified literature supports waiting ~1-2 weeks at most (design.md §2). */
+export const WAIT_SENSITIVITY_SESSIONS = [5, 10, 20] as const;
 export const COMPONENT_KEYS: readonly ComponentKey[] = ["ext_ema20_atr", "ext_sma50_atr", "rsi14", "z20", "run5_atr"];
 export const VERDICTS: readonly Verdict[] = ["FAIR", "STRETCHED", "PREMIUM"];
 /** ~60 sessions in calendar days: the block length for clustered statistics. */
@@ -78,6 +80,8 @@ export interface DecisionOutcome extends FillResult {
   timing_vs_window: number | null;
   /** Fill and chase edge under each FILL_THROUGH_SENSITIVITY_BPS margin. */
   fill_sensitivity: Record<number, { filled: boolean; edge_chase: number }>;
+  /** Fill and chase edge for each WAIT_SENSITIVITY_SESSIONS wait length (same fill margin and horizon). */
+  wait_sensitivity: Record<number, { filled: boolean; edge_chase: number }>;
   vix: number | null;
 }
 
@@ -140,6 +144,13 @@ export function scoreDecision(
     fill_sensitivity[bps] = { filled: r.filled, edge_chase: r.edge_chase };
   }
 
+  const wait_sensitivity: DecisionOutcome["wait_sensitivity"] = {};
+  for (const w of WAIT_SENSITIVITY_SESSIONS) {
+    if (H < w + 1) continue;
+    const r = w === W ? main : simulateWait(bars, t, zoneHigh, w, H, through, growth, rNow, spyEnd);
+    wait_sensitivity[w] = { filled: r.filled, edge_chase: r.edge_chase };
+  }
+
   let timing: number | null = null;
   if (main.filled) {
     const endClose = bars[end].c;
@@ -171,6 +182,7 @@ export function scoreDecision(
     excess_sector: sector ? excessVs(sector) : null,
     timing_vs_window: timing,
     fill_sensitivity,
+    wait_sensitivity,
   };
 }
 
@@ -230,8 +242,12 @@ export interface Stat {
   n: number;
   /** Pooled mean over decisions. */
   mean_bps: number | null;
-  /** Headline: calendar-time blocks (~60 sessions): SE of the mean of block means, and its t. */
+  /** Headline: calendar-time blocks (~60 sessions): SE of the mean of block means (the larger of the plain and the
+   *  lag-1 Newey-West estimate, since adjacent blocks overlap through the horizon), and its t. */
   se_bps: number | null;
+  /** The two block SEs behind se_bps. */
+  se_block_plain_bps: number | null;
+  se_block_nw1_bps: number | null;
   t: number | null;
   n_blocks: number;
   block_mean_bps: number | null;
@@ -257,7 +273,10 @@ function rng(seed: number) {
 
 export function stat(pts: Point[], opts: { bootstrap?: number } = {}): Stat {
   const n = pts.length;
-  const empty: Stat = { n, mean_bps: null, se_bps: null, t: null, n_blocks: 0, block_mean_bps: null, se_date_bps: null, se_iid_bps: null, se_boot_bps: null };
+  const empty: Stat = {
+    n, mean_bps: null, se_bps: null, se_block_plain_bps: null, se_block_nw1_bps: null, t: null, n_blocks: 0,
+    block_mean_bps: null, se_date_bps: null, se_iid_bps: null, se_boot_bps: null,
+  };
   if (n === 0) return empty;
   const m = pts.reduce((a, p) => a + p.v, 0) / n;
   const out: Stat = { ...empty, mean_bps: bps(m) };
@@ -273,17 +292,28 @@ export function stat(pts: Point[], opts: { bootstrap?: number } = {}): Stat {
     if (!blocks.has(b)) blocks.set(b, []);
     blocks.get(b)!.push(p.v);
   }
-  const means = [...blocks.values()].map((vs) => vs.reduce((a, b) => a + b, 0) / vs.length);
+  const ordered = [...blocks.entries()].sort(([a], [b]) => a - b);
+  const means = ordered.map(([, vs]) => vs.reduce((a, b) => a + b, 0) / vs.length);
   out.n_blocks = means.length;
   const bm = means.reduce((a, b) => a + b, 0) / means.length;
   out.block_mean_bps = bps(bm);
   if (means.length >= 2) {
-    const se = Math.sqrt(means.reduce((a, x) => a + (x - bm) ** 2, 0) / (means.length - 1) / means.length);
+    const nb = means.length;
+    const plain = Math.sqrt(means.reduce((a, x) => a + (x - bm) ** 2, 0) / (nb - 1) / nb);
+    // Newey-West, Bartlett weight 1/2 at lag 1; only calendar-adjacent blocks count as neighbours.
+    const g0 = means.reduce((a, x) => a + (x - bm) ** 2, 0) / nb;
+    let g1 = 0;
+    for (let i = 1; i < nb; i++) if (ordered[i][0] - ordered[i - 1][0] === 1) g1 += (means[i] - bm) * (means[i - 1] - bm);
+    g1 /= nb;
+    const nw = Math.sqrt(Math.max(0, (g0 + g1) / nb) * (nb / (nb - 1)));
+    const se = Math.max(plain, nw);
+    out.se_block_plain_bps = bps(plain);
+    out.se_block_nw1_bps = bps(nw);
     out.se_bps = bps(se);
     out.t = se > 0 ? Math.round((bm / se) * 100) / 100 : null;
 
     const reps = opts.bootstrap ?? 500;
-    const groups = [...blocks.values()];
+    const groups = ordered.map(([, vs]) => vs);
     const r = rng(12345);
     const boot: number[] = [];
     for (let i = 0; i < reps; i++) {
@@ -343,6 +373,7 @@ export interface VerdictSummary {
   excess_by_horizon: Record<number, Stat>;
   excess_sector_by_horizon: Record<number, Stat>;
   fill_sensitivity: { through_bps: number; fill_rate: number | null; edge_chase: Stat }[];
+  wait_sensitivity: { wait_sessions: number; fill_rate: number | null; edge_chase: Stat }[];
 }
 
 export interface DecileRow {
@@ -400,6 +431,14 @@ function verdictSummary(xs: DecisionOutcome[], v: Verdict, H: number): VerdictSu
         through_bps: b,
         fill_rate: ws.length ? rate(ws.filter((o) => o.fill_sensitivity[b].filled).length / ws.length) : null,
         edge_chase: stat(pts(ws, (o) => o.fill_sensitivity[b].edge_chase)),
+      };
+    }),
+    wait_sensitivity: WAIT_SENSITIVITY_SESSIONS.map((w) => {
+      const ws = waits ? xs.filter((o) => o.wait_sensitivity?.[w]) : [];
+      return {
+        wait_sessions: w,
+        fill_rate: ws.length ? rate(ws.filter((o) => o.wait_sensitivity[w].filled).length / ws.length) : null,
+        edge_chase: stat(pts(ws, (o) => o.wait_sensitivity[w].edge_chase)),
       };
     }),
   };
@@ -510,7 +549,8 @@ export function summarise(outcomes: DecisionOutcome[], opts: ReplayOptions = DEF
       passes: premT !== null && premT >= hurdle && premBelow === true,
     },
     caveats: [
-      "Headline se_bps / t use ~60-session calendar blocks (one mean per block); se_date_bps / se_iid_bps / se_boot_bps are for comparison. Even block SEs are optimistic when adjacent blocks overlap a 60-session horizon.",
+      "Headline se_bps / t use ~60-session calendar blocks (one mean per block), taking the larger of the plain and lag-1 Newey-West block SE because adjacent blocks overlap through the horizon; se_date_bps / se_iid_bps / se_boot_bps are for comparison.",
+      "wait_sensitivity reports 5- and 10-session waits: the verified literature supports short-term reversal over about 1-2 weeks only (design.md §2).",
       "Survivorship: only tickers the data source still serves are replayed; delisting returns are not included.",
       "FAIR has no wait leg (its zone top is the price); only the excess fields apply.",
       `Fills need the low to trade ${opts.fillThroughBps} bps through the limit (or an open at or below it); see fill_sensitivity.`,

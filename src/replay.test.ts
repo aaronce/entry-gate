@@ -103,8 +103,9 @@ describe("stat", () => {
     expect(s.n_blocks).toBe(2);
     expect(s.mean_bps).toBe(200);
     expect(s.block_mean_bps).toBe(200);
-    expect(s.se_bps).toBe(100);
-    expect(s.t).toBe(2);
+    expect(s.se_block_plain_bps).toBe(100);
+    expect(s.se_bps).toBe(Math.max(s.se_block_plain_bps!, s.se_block_nw1_bps!));
+    expect(s.t).toBe(2); // the two blocks are not calendar-adjacent, so NW adds nothing
     expect(s.se_iid_bps).toBeLessThan(s.se_bps!); // i.i.d. understates
     expect(s.se_boot_bps).toBeGreaterThan(0);
   });
@@ -181,3 +182,33 @@ describe("summarise", () => {
     expect(split.test.date_range![0] >= mid).toBe(true);
   });
 });
+
+describe("stat: adjacent-block correlation", () => {
+  it("positively correlated neighbouring blocks raise the headline SE above the plain block SE", () => {
+    // Eight consecutive blocks (87 days apart), values trending so neighbours co-move.
+    const start = Date.parse("2020-01-01T00:00:00Z");
+    const pts = [0.01, 0.012, 0.014, 0.016, 0.018, 0.02, 0.022, 0.024].map((v, i) => ({ v, date: new Date(start + i * 87 * 86_400_000).toISOString().slice(0, 10) }));
+    const s = stat(pts);
+    expect(s.n_blocks).toBe(8);
+    expect(s.se_block_nw1_bps!).toBeGreaterThan(s.se_block_plain_bps!);
+    expect(s.se_bps).toBe(s.se_block_nw1_bps);
+  });
+});
+
+describe("wait sensitivity", () => {
+  it("reports 5-, 10- and 20-session waits per decision and in the summary", () => {
+    const closes = [...walk(300, 11, 100, 0.0008, 0.02), ...flatThenRally(80, 12, 0.25, 4).map((c) => c * 1.3)];
+    const bars = barsFromCloses(closes);
+    const spy = spyCloses(barsFromCloses(walk(closes.length, 99, 400, 0.0004, 0.01)));
+    const out = replayTicker(bars, spy, DEFAULT_REPLAY);
+    for (const o of out) {
+      expect(Object.keys(o.wait_sensitivity).map(Number)).toEqual([5, 10, 20]);
+      expect(o.wait_sensitivity[20]).toEqual({ filled: o.filled, edge_chase: o.edge_chase });
+      // A longer wait can only add fill chances.
+      if (o.wait_sensitivity[5].filled) expect(o.wait_sensitivity[10].filled).toBe(true);
+    }
+    const s = summarise(out);
+    expect(s.by_verdict.PREMIUM.wait_sensitivity.map((w) => w.wait_sessions)).toEqual([5, 10, 20]);
+  });
+});
+

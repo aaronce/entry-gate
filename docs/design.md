@@ -37,6 +37,16 @@ core premise in US large caps over a 60-session horizon:
   the market or industry (Blitz et al. 2013; Da, Liu & Schaumburg 2014). It shows up in no-news moves and in
   low-turnover stocks, and is stronger when the VIX is high (Nagel 2012; Medhat & Schmeling 2022). It is much
   weaker after earnings.
+- **Full-text check (2026-11-29).**
+  - **Large caps, short horizons.** Among the largest 500 stocks, high-turnover short-term momentum is +0.42%/month
+    (t = 4.91), and the low-turnover reversal is about zero (Medhat & Schmeling, Table III).
+  - **Large caps, weekly reversal.** Large-cap weekly reversal is about 0.1%/day, and only when the VIX is high (Nagel).
+    Above-median-size stocks reverse in week 1, then continue (Gutierrez & Kelley).
+  - **Momentum horizon.** Jegadeesh & Titman's first-month reversal is not significant, and the winner-minus-loser
+    spread is +2.16% by month 3.
+  - **Overbought signals.** No full-text source shows RSI or Bollinger "overbought" readings preceding lower returns in
+    US large caps. The one Dow-30 event study finds the opposite.
+  - **Supported wait.** Evidence for waiting covers about 1–2 weeks at most, not 20–60 sessions.
 - **The fixed thresholds are conventions, not findings.** RSI 70/30, 2σ bands and 2–3 ATR have no out-of-sample
   support in US large caps.
 
@@ -115,7 +125,10 @@ at ε = 0, 10, 25 and 50 bps.
 market shocks. So the headline `se_bps` / `t` come from **calendar-time blocks**: decisions are grouped into blocks of
 87 calendar days (about 60 sessions), one mean is taken per block, and t is computed across the block means. For
 comparison each `Stat` also carries the date-clustered SE, the i.i.d. SE and a 500-draw block bootstrap. Even the block
-SE is somewhat optimistic, because adjacent blocks still overlap through the 60-session horizon.
+SE would be somewhat optimistic, because adjacent blocks still overlap through the 60-session horizon. So the headline
+SE is the larger of the plain block SE and a lag-1 Newey-West estimate over calendar-adjacent blocks. Britten-Jones,
+Neuberger & Nolte (2011) show that Hansen-Hodrick and Newey-West intervals on overlapping data under-cover badly at long
+horizons. Their remedy, rewriting the problem as non-overlapping, is what the blocks approximate.
 
 **Outputs, per verdict:**
 - `edge_chase` and `edge_skip`, also split into filled and unfilled decisions.
@@ -124,6 +137,9 @@ SE is somewhat optimistic, because adjacent blocks still overlap through the 60-
 - `excess_by_horizon`: buy-now excess over SPY at 5, 20, 60, 120 and 250 sessions.
 - `excess_sector_by_horizon`: the same over the sector ETF, when one is known.
 - `fill_sensitivity`.
+- `wait_sensitivity`: fill rate and `edge_chase` for 5-, 10- and 20-session waits. The full-text review (§2) found
+  short-term reversal in large caps lasts about 1–2 weeks at most, so a 20-session wait is longer than the evidence
+  supports.
 
 **Outputs, across all decisions:**
 - `component_deciles`: buy-now excess by decile of each raw component.
