@@ -98,8 +98,16 @@ export async function main(argv = process.argv.slice(2)) {
     };
 
     const all: DecisionOutcome[] = [];
+    const t0 = Date.now();
+    // Progress on stderr (stdout carries only the JSON result), so a long CI run can be watched.
+    const progress = (i: number) => {
+      if (i % 25 === 0 || i === tickers.length) {
+        console.error(`[replay] ${i}/${tickers.length} tickers, ${all.length} decisions, ${Math.round((Date.now() - t0) / 1000)}s`);
+      }
+    };
     const coverage = { requested: tickers.length, replayed: 0, no_bars: [] as string[], too_short: [] as string[], errors: [] as string[] };
-    for (const t of tickers) {
+    for (const [i, t] of tickers.entries()) {
+      progress(i);
       let bars: Bar[];
       try {
         bars = await md.dailyBars(t, sessions);
@@ -124,6 +132,7 @@ export async function main(argv = process.argv.slice(2)) {
       if (o.length) coverage.replayed++;
       all.push(...o);
     }
+    progress(tickers.length);
     if (spells) notes.push(`${coverage.no_bars.length} universe names had no bars from the data source (delisted or renamed): survivorship is reduced, not removed; delisting returns are not included`);
     return print({ params_version: PARAMS_VERSION, window: [windowFrom, windowTo], coverage, notes, ...splitSummary(all, testFrom, opts, PARAMS_VERSION) });
   }

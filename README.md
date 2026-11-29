@@ -102,6 +102,8 @@ See [`docs/design.md`](docs/design.md) for the full spec, including the no-look-
 
 ```bash
 # Point-in-time S&P 500 universe (ticker,date_added,date_removed CSV), sector-relative excess, VIX from FRED:
+# Or in GitHub Actions: Actions -> replay -> Run workflow (needs ALPACA_API_KEY / ALPACA_SECRET_KEY repository secrets).
+# It replays universe/sp500_membership.csv with universe/sp500-members.json and posts a digest to the job summary.
 # A full-universe replay keeps ~6.5 KB per decision (~1.7 GB for the S&P 500 at --every 5): give Node room.
 NODE_OPTIONS=--max-old-space-size=4096 node src/cli.ts replay --membership sp500_membership.csv --sectors sp500-members.json --years 9
 node src/cli.ts replay NVDA AAPL MSFT AMZN --years 8 --every 5 --fill-through-bps 25

@@ -1,0 +1,89 @@
+name: replay
+# Historical counterfactual replay of the indicator (docs/design.md §6-§7) over the point-in-time S&P 500 universe.
+# Manual only. Read-only on Alpaca's market-data API; writes nothing back to the repo. Results: the job summary (Markdown
+# digest) and the `replay` artifact (full JSON). Never tune on the test section (TEST_FROM onwards).
+on:
+  workflow_dispatch:
+    inputs:
+      years:
+        description: Years of history (Alpaca bars start in 2016)
+        default: "9"
+      every:
+        description: Sample every Nth session
+        default: "5"
+      fill_through_bps:
+        description: Fill needs the low this many bps through the limit
+        default: "10"
+      tickers:
+        description: Space-separated tickers; leave empty for the full point-in-time universe
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: replay
+  cancel-in-progress: false
+
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      - name: Check inputs and secrets
+        env:
+          ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+          YEARS: ${{ inputs.years }}
+          EVERY: ${{ inputs.every }}
+          FILL: ${{ inputs.fill_through_bps }}
+          TICKERS: ${{ inputs.tickers }}
+        run: |
+          if [ -z "$ALPACA_API_KEY" ] || [ -z "$ALPACA_SECRET_KEY" ]; then
+            echo "::error::Add ALPACA_API_KEY and ALPACA_SECRET_KEY as repository secrets (Settings -> Secrets and variables -> Actions)."
+            exit 1
+          fi
+          [[ "$YEARS" =~ ^[0-9]{1,2}$ ]] || { echo "::error::years must be a whole number"; exit 1; }
+          [[ "$EVERY" =~ ^[0-9]{1,2}$ ]] || { echo "::error::every must be a whole number"; exit 1; }
+          [[ "$FILL" =~ ^[0-9]{1,3}$ ]] || { echo "::error::fill_through_bps must be a whole number"; exit 1; }
+          [[ "$TICKERS" =~ ^[A-Za-z0-9.\ ]*$ ]] || { echo "::error::tickers may contain only letters, digits, dots and spaces"; exit 1; }
+
+      - name: Replay
+        env:
+          ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+          # Historical SIP bars are free on Alpaca for data older than 15 minutes, and go back to 2016.
+          ALPACA_DATA_FEED: sip
+          NODE_OPTIONS: --max-old-space-size=10240
+          YEARS: ${{ inputs.years }}
+          EVERY: ${{ inputs.every }}
+          FILL: ${{ inputs.fill_through_bps }}
+          TICKERS: ${{ inputs.tickers }}
+        run: |
+          set -o pipefail
+          # shellcheck disable=SC2086 # TICKERS is validated above and intentionally word-split
+          node src/cli.ts replay $TICKERS \
+            --membership universe/sp500_membership.csv \
+            --sectors universe/sp500-members.json \
+            --years "$YEARS" --every "$EVERY" --fill-through-bps "$FILL" > replay.json
+
+      - name: Summary
+        if: always()
+        run: |
+          if [ -s replay.json ]; then node src/replay-report.ts replay.json >> "$GITHUB_STEP_SUMMARY"; else echo "No replay output." >> "$GITHUB_STEP_SUMMARY"; fi
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: replay
+          path: replay.json
+          if-no-files-found: ignore
+          retention-days: 90
