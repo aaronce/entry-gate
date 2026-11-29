@@ -29,14 +29,17 @@ core premise in US large caps over a 60-session horizon:
 
 - **Distance above moving averages predicts continuation.** Avramov, Kaplanski & Subrahmanyam (moving-average
   distance) and the 52-week-high effect (George & Hwang 2004) find stocks stretched above their averages, or near
-  their highs, go on to *outperform* over 1–6 months.
+  their highs, go on to *outperform* over 1–6 months. George & Hwang's results are equal-weighted only, and a
+  value-weighted replication (Hou, Xue & Zhang) mostly fails to reproduce them.
 - **Waiting for a dip costs money.** AQR's "Hold the Dip" (2025) tested 196 dip-buying variants on the S&P 500;
-  they trail buy-and-hold by about 1.1% a year. Estrada (2026) finds returns after S&P 500 dips no higher than
+  they trail buy-and-hold by about 1.1% a year. That figure is a footnote on price-index returns; with dividends
+  included (1989–2025) dip-buying does worse still. Estrada (2026) finds returns after S&P 500 dips no higher than
   after an average month.
 - **Short-term reversal survives only in a narrow corner.** It holds over days to about two weeks, on returns net of
-  the market or industry (Blitz et al. 2013; Da, Liu & Schaumburg 2014). It shows up in no-news moves and in
-  low-turnover stocks, and is stronger when the VIX is high (Nagel 2012; Medhat & Schmeling 2022). It is much
-  weaker after earnings.
+  the market or industry (Blitz et al. 2013; Da, Liu & Schaumburg 2014). It shows up in no-news moves and is
+  stronger when the VIX is high (Nagel 2012). It is concentrated in low-turnover stocks, but among the largest 500
+  stocks the low-turnover reversal is about zero (Medhat & Schmeling 2022). It is reported to be much weaker after
+  earnings (unverified: secondary source only).
 - **Full-text check (2026-11-29).**
   - **Large caps, short horizons.** Among the largest 500 stocks, high-turnover short-term momentum is +0.42%/month
     (t = 4.91), and the low-turnover reversal is about zero (Medhat & Schmeling, Table III).
@@ -155,7 +158,9 @@ horizons. Their remedy, rewriting the problem as non-overlapping, is what the bl
 - **P1:** PREMIUM's buy-now excess return at 60 sessions is **at least** FAIR's.
 - **P2:** PREMIUM's `edge_chase` is **negative**.
 - **P3:** skip does worse than chase.
-- **P4:** fills are adversely selected (`timing_vs_window` < 0).
+- **P4:** fills are adversely selected (`timing_vs_window` < 0). This is the weakest prior of the four: Handa &
+  Schwartz (1996) found no systematic adverse selection for shallow limits over 3 days, so a P4 failure would not
+  contradict them.
 
 Every summary reports whether the data agree with each one. Promotion needs the data to *overturn* P1 and P2.
 
