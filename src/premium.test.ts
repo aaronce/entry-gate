@@ -1,4 +1,4 @@
-import { computeAnchors, DEFAULT_PARAMS, evaluate, fairCeiling, MIN_BARS, scoreAt } from "./premium.ts";
+import { computeAnchors, DEFAULT_PARAMS, evaluate, fairCeiling, MIN_BARS, PARAMS_VERSION, scoreAt } from "./premium.ts";
 import { barsFromCloses, flatThenRally, walk } from "./test-helpers.ts";
 
 describe("premium indicator", () => {
@@ -69,5 +69,13 @@ describe("premium indicator", () => {
     const bars = barsFromCloses(walk(MIN_BARS - 1, 1));
     expect(() => evaluate(bars, 100)).toThrow(/at least/);
     expect(() => evaluate(barsFromCloses(walk(100, 1)), 0)).toThrow(/positive/);
+  });
+
+  it("v1 weights: each moving-average component weighs less than every other component", () => {
+    const c = DEFAULT_PARAMS.components;
+    const ma = Math.max(c.ext_ema20_atr.weight, c.ext_sma50_atr.weight);
+    for (const k of ["rsi14", "z20", "run5_atr"] as const) expect(c[k].weight).toBeGreaterThan(ma);
+    expect(Object.values(c).reduce((a, x) => a + x.weight, 0)).toBeCloseTo(1, 12);
+    expect(PARAMS_VERSION).toBe("v1-uncalibrated");
   });
 });

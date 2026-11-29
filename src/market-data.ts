@@ -97,3 +97,59 @@ const ET_DATE = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York",
 export function etDate(iso: string | Date): string {
   return ET_DATE.format(typeof iso === "string" ? new Date(iso) : iso);
 }
+
+/**
+ * Memoises dailyBars / latestTrade for `ttlMs`, so a batch request fetches SPY and each sector ETF once instead of once
+ * per ticker. In-flight promises are shared; failures are not cached.
+ */
+export class CachedMarketData implements MarketData {
+  private readonly cache = new Map<string, { exp: number; value: Promise<any> }>();
+  private readonly inner: MarketData;
+  private readonly ttlMs: number;
+  private readonly now: () => number;
+
+  constructor(inner: MarketData, ttlMs = 60_000, now: () => number = Date.now) {
+    this.inner = inner;
+    this.ttlMs = ttlMs;
+    this.now = now;
+  }
+
+  private memo<T>(key: string, f: () => Promise<T>): Promise<T> {
+    const hit = this.cache.get(key);
+    if (hit && hit.exp > this.now()) return hit.value;
+    const value = f();
+    this.cache.set(key, { exp: this.now() + this.ttlMs, value });
+    value.catch(() => this.cache.delete(key));
+    if (this.cache.size > 5000) for (const [k, v] of this.cache) if (v.exp <= this.now()) this.cache.delete(k);
+    return value;
+  }
+
+  dailyBars(symbol: string, sessions: number): Promise<Bar[]> {
+    // Round the lookback up so near-identical requests share an entry; callers slice by date anyway.
+    const s = Math.ceil(sessions / 50) * 50;
+    return this.memo(`bars|${symbol}|${s}`, () => this.inner.dailyBars(symbol, s));
+  }
+
+  latestTrade(symbol: string): Promise<LatestTrade | null> {
+    return this.memo(`trade|${symbol}`, () => this.inner.latestTrade(symbol));
+  }
+}
+
+/** FRED VIXCLS (CBOE VIX close) as date -> value. Descriptive context for replays; callers treat failure as "no VIX". */
+export const FRED_VIX_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv?id=VIXCLS";
+
+export function parseFredCsv(text: string): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const line of text.split(/\r?\n/).slice(1)) {
+    const [d, v] = line.split(",");
+    const x = Number(v);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(d ?? "") && v !== "." && v !== "" && Number.isFinite(x)) out.set(d, x);
+  }
+  return out;
+}
+
+export async function fetchVixCloses(fetchImpl: typeof fetch = globalThis.fetch): Promise<Map<string, number>> {
+  const res = await fetchImpl(FRED_VIX_URL, { signal: AbortSignal.timeout(20_000) });
+  if (!res.ok) throw new Error(`FRED HTTP ${res.status}`);
+  return parseFredCsv(await res.text());
+}

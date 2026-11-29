@@ -2,6 +2,7 @@ import * as http from "node:http";
 import type { AddressInfo } from "node:net";
 import { day } from "./indicators.ts";
 import { MarketDataError, type MarketData } from "./market-data.ts";
+import { PARAMS_VERSION } from "./premium.ts";
 import { configProblem, createHandler, MAX_BATCH } from "./server.ts";
 import { barsFromCloses, FakeData, flatThenRally, walk } from "./test-helpers.ts";
 
@@ -28,7 +29,7 @@ describe("server", () => {
       expect(["FAIR", "STRETCHED", "PREMIUM"]).toContain(one.verdict);
       expect(one.entry_zone.high).toBeLessThanOrEqual(130);
       await fetch(`${s.base}/v1/entry/NVDA`);
-      expect(md.calls.bars).toBe(1); // second call served from cache
+      expect(md.calls.bars).toBe(2); // the ticker + SPY (context benchmark); the second call is served from cache
       const batch: any = await (await fetch(`${s.base}/v1/entry?tickers=NVDA,AAPL,bad%20one`)).json();
       expect(batch.results.map((r: any) => r.ticker)).toEqual(["NVDA", "AAPL"]);
       expect(batch.errors).toHaveLength(1);
@@ -98,15 +99,37 @@ describe("server", () => {
     const md = new FakeData({ NVDA: long, SPY: barsFromCloses(walk(closes.length, 8, 400)) });
     const s = await serve(md, { apiKey: "k" });
     const auth = { authorization: "Bearer k", "content-type": "application/json" };
-    const line = { kind: "entry", as_of: day(long[129]), ticker: "NVDA", verdict: "PREMIUM", score: 80, price: long[129].c, zone_low: 1, zone_high: long[129].c * 0.95, premium_pct: 5, params_version: "v0-uncalibrated", bought: true };
+    const line = { kind: "entry", as_of: day(long[129]), ticker: "NVDA", verdict: "PREMIUM", score: 80, price: long[129].c, zone_low: 1, zone_high: long[129].c * 0.95, premium_pct: 5, params_version: PARAMS_VERSION, bought: true };
     try {
       const r: any = await (await fetch(`${s.base}/v1/shadow/score`, { method: "POST", headers: auth, body: JSON.stringify({ lines: [line] }) })).json();
       expect(r).toMatchObject({ lines: 1, scored: 1, pending: 0 });
       expect(r.bought.by_verdict.PREMIUM.n).toBe(1);
+      // An older params_version is summarised separately, never pooled with the current one.
+      const old: any = await (await fetch(`${s.base}/v1/shadow/score`, { method: "POST", headers: auth, body: JSON.stringify({ lines: [line, { ...line, params_version: "v0-uncalibrated" }] }) })).json();
+      expect(old.all.by_verdict.PREMIUM.n).toBe(1);
+      expect(Object.keys(old.by_params_version).sort()).toEqual(["v0-uncalibrated", PARAMS_VERSION].sort());
       expect((await fetch(`${s.base}/v1/shadow/score`, { method: "POST", headers: auth, body: "{nope" })).status).toBe(400);
       expect((await fetch(`${s.base}/v1/shadow/score`, { method: "POST", headers: auth, body: JSON.stringify({ lines: [{ ...line, verdict: "MEH" }] }) })).status).toBe(400);
       expect((await fetch(`${s.base}/v1/shadow/score`, { method: "POST", body: "{}" })).status).toBe(401);
       expect((await fetch(`${s.base}/v1/shadow/score`, { headers: auth })).status).toBe(405);
+    } finally {
+      await s.close();
+    }
+  });
+
+  it("passes sector ETF and earnings through to the context, per ticker in a batch", async () => {
+    const md = new FakeData({ NVDA: bars, AAPL: bars, SPY: bars, XLK: bars }, { NVDA: { price: 130, t: `${today}T15:00:00Z` } });
+    const s = await serve(md);
+    try {
+      const earn = day(bars.at(-10)!);
+      const one: any = await (await fetch(`${s.base}/v1/entry/NVDA?sector_etf=xlk&earnings=${earn}:bmo`)).json();
+      expect(one.context.sector_etf).toBe("XLK");
+      expect(one.context.earnings).toMatchObject({ date: earn, hour: "bmo", reaction_date: earn });
+      expect((await fetch(`${s.base}/v1/entry/NVDA?sector_etf=QQQ`)).status).toBe(400);
+      expect((await fetch(`${s.base}/v1/entry/NVDA?earnings=soon`)).status).toBe(400);
+      const batch: any = await (await fetch(`${s.base}/v1/entry?tickers=NVDA,AAPL&sector_etfs=XLK,&earnings=,bad`)).json();
+      expect(batch.results.map((r: any) => [r.ticker, r.context.sector_etf])).toEqual([["NVDA", "XLK"]]);
+      expect(batch.errors.map((e: any) => e.ticker)).toEqual(["AAPL"]);
     } finally {
       await s.close();
     }

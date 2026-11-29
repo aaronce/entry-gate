@@ -3,17 +3,19 @@
 //   GET /healthz
 //   GET /v1/entry/:ticker            ?history=1   include the ~2-year per-ticker replay
 //                                    ?as_of=YYYY-MM-DD   judge that day's close instead of the latest trade
-//   GET /v1/entry?tickers=A,B,C      up to MAX_BATCH tickers, same query flags
+//                                    ?sector_etf=XLK   ?earnings=YYYY-MM-DD[:bmo|amc]   shadow-only context inputs
+//   GET /v1/entry?tickers=A,B,C      up to MAX_BATCH tickers, same query flags; sector_etfs= and earnings= are
+//                                    comma lists aligned with tickers (blank entries allowed)
 //   POST /v1/shadow/score            body {"lines":[...]}: score a caller-kept shadow log (stateless; see shadow.ts)
 //
 // Auth: when ENTRY_GATE_API_KEY is set every /v1 route needs "Authorization: Bearer <key>".
 // Responses are cached per (ticker, flags) for ENTRY_GATE_CACHE_TTL_S seconds (default 60).
 import * as http from "node:http";
 import { timingSafeEqual } from "node:crypto";
-import { AlpacaData, MarketDataError, type MarketData } from "./market-data.ts";
+import { AlpacaData, CachedMarketData, MarketDataError, type MarketData } from "./market-data.ts";
 import { PARAMS_VERSION } from "./premium.ts";
 import { isMain } from "./is-main.ts";
-import { InputError, snapshot, type Snapshot, type SnapshotOptions } from "./service.ts";
+import { InputError, parseEarnings, snapshot, type Snapshot, type SnapshotOptions } from "./service.ts";
 import { parseScoreLines, reportLines } from "./shadow.ts";
 
 export const MAX_BATCH = 25;
@@ -28,13 +30,15 @@ export interface AppOptions {
 
 type Handler = (req: http.IncomingMessage, res: http.ServerResponse) => void;
 
-export function createHandler(md: MarketData, opts: AppOptions = {}): Handler {
+export function createHandler(rawMd: MarketData, opts: AppOptions = {}): Handler {
   const ttl = opts.cacheTtlMs ?? 60_000;
   const now = opts.now ?? Date.now;
+  // Shared bars across one batch: SPY and each sector ETF are fetched once, not once per ticker.
+  const md = new CachedMarketData(rawMd, ttl, now);
   const cache = new Map<string, { exp: number; value: Promise<Snapshot> }>();
 
   const cached = (ticker: string, so: SnapshotOptions): Promise<Snapshot> => {
-    const k = `${ticker.toUpperCase()}|${so.history ? 1 : 0}|${so.asOf ?? ""}`;
+    const k = `${ticker.toUpperCase()}|${so.history ? 1 : 0}|${so.asOf ?? ""}|${so.sectorEtf ?? ""}|${so.earnings ? `${so.earnings.date}:${so.earnings.hour ?? ""}` : ""}`;
     const hit = cache.get(k);
     if (hit && hit.exp > now()) return hit.value;
     const value = snapshot(md, ticker, so);
@@ -68,14 +72,29 @@ export function createHandler(md: MarketData, opts: AppOptions = {}): Handler {
     };
     const one = url.pathname.match(/^\/v1\/entry\/([^/]+)$/);
     if (one) {
-      cached(decodeURIComponent(one[1]), so).then((s) => send(200, s), (e) => sendError(send, e));
+      let per: SnapshotOptions;
+      try {
+        per = { ...so, sectorEtf: url.searchParams.get("sector_etf") || undefined, earnings: parseEarnings(url.searchParams.get("earnings")) };
+      } catch (e) {
+        return sendError(send, e);
+      }
+      cached(decodeURIComponent(one[1]), per).then((s) => send(200, s), (e) => sendError(send, e));
       return;
     }
     if (url.pathname === "/v1/entry") {
       const tickers = (url.searchParams.get("tickers") ?? "").split(",").map((s) => s.trim()).filter(Boolean);
       if (tickers.length === 0) return send(400, { error: "tickers query parameter required, e.g. ?tickers=NVDA,AAPL" });
       if (tickers.length > MAX_BATCH) return send(400, { error: `at most ${MAX_BATCH} tickers per request` });
-      Promise.allSettled(tickers.map((t) => cached(t, so))).then((rs) => {
+      const etfs = (url.searchParams.get("sector_etfs") ?? "").split(",");
+      const earns = (url.searchParams.get("earnings") ?? "").split(",");
+      const one = (t: string, i: number): Promise<Snapshot> => {
+        try {
+          return cached(t, { ...so, sectorEtf: etfs[i]?.trim() || undefined, earnings: parseEarnings(earns[i]?.trim()) });
+        } catch (e) {
+          return Promise.reject(e);
+        }
+      };
+      Promise.allSettled(tickers.map(one)).then((rs) => {
         const results: Snapshot[] = [];
         const errors: { ticker: string; error: string }[] = [];
         rs.forEach((r, i) => (r.status === "fulfilled" ? results.push(r.value) : errors.push({ ticker: tickers[i], error: String(r.reason?.message ?? r.reason) })));

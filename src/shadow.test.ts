@@ -29,6 +29,9 @@ describe("shadow log", () => {
     const r1 = await record(md, input, file);
     expect(r1.written).toHaveLength(1);
     expect(r1.written[0]).toMatchObject({ kind: "entry", ticker: "NVDA", as_of: asOf, bought: true });
+    expect(Object.keys(r1.written[0].components!)).toHaveLength(5);
+    expect(r1.written[0].levels!.atr14).toBeGreaterThan(0);
+    expect(r1.written[0].context).toBeTruthy();
     expect(r1.errors.map((e) => e.ticker)).toEqual(["NOPE"]);
     const r2 = await record(md, input, file);
     expect(r2.written).toHaveLength(0);
@@ -56,5 +59,14 @@ describe("shadow log", () => {
     const file = tmp();
     fs.writeFileSync(file, '{"kind":"entry","as_of":"2026-01-02","ticker":"A"}\n{"kind":"ent\n\n');
     expect(readShadowLog(file)).toHaveLength(1);
+  });
+
+  it("parseScoreLines keeps only SPDR sector ETFs", async () => {
+    const { parseScoreLines } = await import("./shadow.ts");
+    const base = { as_of: "2026-01-02", ticker: "a", verdict: "FAIR", zone_high: 10 };
+    const [ok, bad] = parseScoreLines({ lines: [{ ...base, sector_etf: "xlk" }, { ...base, sector_etf: "TSLA" }] });
+    expect(ok.sector_etf).toBe("XLK");
+    expect(bad.sector_etf).toBeNull();
+    expect(ok.ticker).toBe("A");
   });
 });

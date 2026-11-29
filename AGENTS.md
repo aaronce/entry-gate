@@ -13,6 +13,10 @@ Entry-premium indicator service. Read `README.md` (usage) and `docs/design.md` (
 4. **Data API only.** No trading client, no orders. This service advises; the caller acts.
 5. **Shadow until §7 of the design is met.** Do not wire a verdict into any buy decision without that evidence and a human edit.
 6. One scorer: replay, snapshot `history` and the shadow `report` all go through `replay.ts` `scoreDecision`. Do not fork it.
+7. **Register variants first.** Add a row to `VARIANTS_TRIED` in `src/variants.ts` before replaying or shadow-logging
+   any new variant (params or evaluation). Never remove a row: the promotion hurdle counts them. Never tune anything on
+   data dated `TEST_FROM` or later.
+8. **Context is descriptive.** Nothing in `src/context.ts` may feed the score, the verdict or the entry zone.
 
 ## Commands
 

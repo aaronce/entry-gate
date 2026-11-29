@@ -1,4 +1,4 @@
-import { AlpacaData, MarketDataError } from "./market-data.ts";
+import { AlpacaData, CachedMarketData, MarketDataError, parseFredCsv } from "./market-data.ts";
 
 function fakeFetch(pages: Record<string, unknown>, seen: URL[], status = 200): typeof fetch {
   return (async (input: any, init: any) => {
@@ -44,5 +44,30 @@ describe("AlpacaData", () => {
 
   it("refuses to start without keys", () => {
     expect(() => AlpacaData.fromEnv({})).toThrow(/required/);
+  });
+
+  it("CachedMarketData shares in-flight and recent requests, rounds lookbacks, and does not cache failures", async () => {
+    let calls = 0;
+    let fail = true;
+    const inner = {
+      dailyBars: async (_s: string, n: number) => { calls++; if (fail) throw new Error("x"); return [{ t: String(n), o: 1, h: 1, l: 1, c: 1, v: 1 }]; },
+      latestTrade: async () => null,
+    };
+    let now = 0;
+    const md = new CachedMarketData(inner, 1000, () => now);
+    await expect(md.dailyBars("SPY", 30)).rejects.toThrow();
+    fail = false;
+    const [a, b] = await Promise.all([md.dailyBars("SPY", 30), md.dailyBars("SPY", 45)]);
+    expect(a).toBe(b);
+    expect(a[0].t).toBe("50");
+    expect(calls).toBe(2);
+    now = 2000;
+    await md.dailyBars("SPY", 30);
+    expect(calls).toBe(3);
+  });
+
+  it("parseFredCsv drops holidays and bad rows", () => {
+    const m = parseFredCsv("observation_date,VIXCLS\n2026-11-25,16.2\n2026-11-26,.\n2026-11-27,15.9\nbad,1\n");
+    expect([...m.entries()]).toEqual([["2026-11-25", 16.2], ["2026-11-27", 15.9]]);
   });
 });

@@ -1,6 +1,6 @@
 import type { Bar } from "./indicators.ts";
 import { computeAnchors, evaluateWithAnchors } from "./premium.ts";
-import { replayTicker, scoreDecision, spyCloses, stat, summarise, DEFAULT_REPLAY } from "./replay.ts";
+import { replayTicker, scoreDecision, spyCloses, splitSummary, stat, summarise, DEFAULT_REPLAY } from "./replay.ts";
 import { barsFromCloses, flatThenRally, sessions, walk } from "./test-helpers.ts";
 
 const OPTS = { waitSessions: 3, horizon: 6 };
@@ -23,7 +23,7 @@ describe("scoreDecision", () => {
     [103, 111, 103, 110], // t+6 = horizon close 110
   ];
 
-  it("fills at the first touch, values both legs at the horizon close", () => {
+  it("fills on the first session trading through the limit, values both legs at the horizon close", () => {
     const bars = hand(rows);
     const s = scoreDecision(bars, flatSpy(bars), 0, 98.5, OPTS)!;
     expect(s.filled).toBe(true);
@@ -92,11 +92,92 @@ describe("replayTicker", () => {
 });
 
 describe("stat", () => {
-  it("mean / se / t in bps", () => {
-    expect(stat([])).toEqual({ n: 0, mean_bps: null, se_bps: null, t: null });
-    const s = stat([0.01, 0.03]);
+  it("headline SE and t come from calendar blocks, not decisions", () => {
+    expect(stat([])).toMatchObject({ n: 0, mean_bps: null, se_bps: null, t: null, n_blocks: 0 });
+    // Two blocks ~100 days apart: two decisions each. Block means 0.01 and 0.03.
+    const s = stat([
+      { v: 0.01, date: "2024-01-02" }, { v: 0.01, date: "2024-01-03" },
+      { v: 0.03, date: "2024-05-01" }, { v: 0.03, date: "2024-05-02" },
+    ]);
+    expect(s.n).toBe(4);
+    expect(s.n_blocks).toBe(2);
     expect(s.mean_bps).toBe(200);
+    expect(s.block_mean_bps).toBe(200);
     expect(s.se_bps).toBe(100);
     expect(s.t).toBe(2);
+    expect(s.se_iid_bps).toBeLessThan(s.se_bps!); // i.i.d. understates
+    expect(s.se_boot_bps).toBeGreaterThan(0);
+  });
+
+  it("date clustering: identical same-day values give the same SE as one value per date", () => {
+    const one = stat([{ v: 0.01, date: "2024-01-02" }, { v: 0.03, date: "2024-01-03" }]);
+    const dup = stat([{ v: 0.01, date: "2024-01-02" }, { v: 0.01, date: "2024-01-02" }, { v: 0.03, date: "2024-01-03" }, { v: 0.03, date: "2024-01-03" }]);
+    expect(dup.se_date_bps).toBe(one.se_date_bps);
+    expect(dup.se_iid_bps!).toBeLessThan(one.se_iid_bps!);
+  });
+});
+
+describe("fill rule", () => {
+  // t, then 3 wait sessions, horizon 6. Limit 98.5; session t+2 has low exactly 98.5.
+  const rows: [number, number, number, number][] = [
+    [100, 101, 99, 100], [101, 102, 100, 101], [101, 101, 98.5, 99], [99.5, 100, 99, 99.6],
+    [99.6, 100, 99, 100], [100, 104, 100, 103], [103, 111, 103, 110],
+  ];
+  it("a touch fills only under the 0 bps (touch) rule; trading through is needed otherwise", () => {
+    const bars = hand(rows);
+    const touch = scoreDecision(bars, flatSpy(bars), 0, 98.5, { ...OPTS, fillThroughBps: 0 })!;
+    const through = scoreDecision(bars, flatSpy(bars), 0, 98.5, { ...OPTS, fillThroughBps: 10 })!;
+    expect(touch.filled).toBe(true);
+    expect(through.filled).toBe(false);
+    expect(through.fill_sensitivity[0].filled).toBe(true);
+    expect(through.fill_sensitivity[10].filled).toBe(false);
+    expect(Object.keys(through.fill_sensitivity).map(Number)).toEqual([0, 10, 25, 50]);
+  });
+
+  it("timing_vs_window compares the fill with buying at each open in the window", () => {
+    const bars = hand(rows);
+    const s = scoreDecision(bars, flatSpy(bars), 0, 98.5, { ...OPTS, fillThroughBps: 0 })!;
+    const avg = (110 / 101 + 110 / 101 + 110 / 99.5) / 3 - 1;
+    expect(s.timing_vs_window).toBeCloseTo(110 / 98.5 - 1 - avg, 12);
+  });
+
+  it("excess at each horizon, null past the data; sector-relative when given", () => {
+    const bars = hand(rows);
+    const sector = spyCloses(bars.map((b, i) => ({ ...b, c: 100 + i })));
+    const s = scoreDecision(bars, flatSpy(bars), 0, 98.5, { ...OPTS, fillThroughBps: 0 }, sector)!;
+    expect(s.excess[5]).toBeCloseTo(103 / 101 - 1, 12);
+    expect(s.excess[20]).toBeNull();
+    expect(s.excess_sector![5]).toBeCloseTo(103 / 101 - 1 - 0.05, 12);
+  });
+});
+
+describe("summarise", () => {
+  const closes = [...walk(300, 11, 100, 0.0008, 0.02), ...flatThenRally(80, 12, 0.25, 4).map((c) => c * 1.3)];
+  const bars = barsFromCloses(closes);
+  const spy = spyCloses(barsFromCloses(walk(closes.length, 99, 400, 0.0004, 0.01)));
+  const vix = new Map(bars.map((b, i) => [b.t.slice(0, 10), 12 + (i % 25)] as const));
+  const out = replayTicker(bars, spy, DEFAULT_REPLAY, { ticker: "X", vix });
+
+  it("reports deciles, correlations, rates by year and VIX, pre-registered checks and the promotion hurdle", () => {
+    const s = summarise(out, DEFAULT_REPLAY, "v1-test");
+    expect(s.options).toMatchObject({ fill_through_bps: 10, params_version: "v1-test" });
+    expect(s.component_deciles.run5_atr.length).toBe(10);
+    expect(s.component_correlations!.matrix[0][0]).toBe(1);
+    expect(Object.keys(s.verdict_rate_by_year).length).toBeGreaterThan(0);
+    expect(Object.keys(s.verdict_rate_by_vix!).sort()).toEqual(["a <15", "b 15-20", "c 20-30", "d >=30"]);
+    expect(s.preregistered.map((p) => p.id)).toEqual(["P1", "P2", "P3", "P4"]);
+    expect(s.promotion.t_hurdle).toBeGreaterThanOrEqual(3);
+    expect(s.by_verdict.PREMIUM.fill_sensitivity.map((r) => r.through_bps)).toEqual([0, 10, 25, 50]);
+    expect(s.by_verdict.FAIR.excess_by_horizon[5].n).toBeGreaterThan(0);
+  });
+
+  it("membership filter skips non-member dates; splitSummary partitions at test_from", () => {
+    const mid = out[Math.floor(out.length / 2)].date;
+    const member = replayTicker(bars, spy, DEFAULT_REPLAY, { isMember: (d) => d >= mid });
+    expect(member.every((o) => o.date >= mid)).toBe(true);
+    expect(member.length).toBeLessThan(out.length);
+    const split = splitSummary(out, mid);
+    expect(split.train.n + split.test.n).toBe(out.length);
+    expect(split.test.date_range![0] >= mid).toBe(true);
   });
 });

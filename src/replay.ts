@@ -1,20 +1,36 @@
-// Counterfactual scoring: was waiting for the suggested zone actually better than buying now?
+// Counterfactual scoring: was waiting for the suggested zone actually better than buying now? (design.md §6)
 //
-// One decision = (ticker, decision day t, verdict, zone top). Judged price = close[t]; anchors from bars before t
+// One decision = (ticker, decision day t, verdict, zone top L). Judged price = close[t]; anchors from bars before t
 // (premium.ts convention), so a decision on day t is knowable at t's close and acts from the next session.
 //
 //   BUY NOW   enter at open[t+1].
-//   WAIT      a limit at the zone top rests for `waitSessions` sessions from t+1; fills on the first session whose low
-//             reaches it, at min(open, limit). While waiting the money sits in SPY (as a cash sweep would hold it), so the wait
-//             leg is credited SPY's move from close[t] to close[fill-1].
-//               chase: if it never fills, buy at open[t+waitSessions+1] anyway (what a patient-then-capitulating buyer does)
-//               skip:  if it never fills, stay in SPY to the horizon (never buy the name)
-//   Both legs are valued at close[t+horizon], so edge = r_wait - r_buy_now is the value of waiting, sweep included.
+//   WAIT      a limit at L rests for `waitSessions` sessions from t+1. It fills on the first session k where
+//               open[k] <= L                        (gapped through: filled at the open), or
+//               low[k]  <  L * (1 - fillThroughBps) (traded through: filled at L).
+//             fillThroughBps = 0 is the old touch rule (low <= L); a touch is a poor proxy for a real fill (Lo, MacKinlay &
+//             Zhang 2002), so the default needs the price to trade 10 bps through. Every summary also reports fill rate and
+//             edge at 0 / 10 / 25 / 50 bps. While waiting the money sits in SPY, so the wait leg is credited SPY's move from
+//             close[t] to close[fill-1].
+//               chase: if it never fills, buy at open[t+waitSessions+1] anyway
+//               skip:  if it never fills, stay in SPY to the horizon
+//   Both legs are valued at close[t+horizon]: edge = r_wait - r_buy_now.
 //
-// The open question is whether PREMIUM / STRETCHED edges are positive at all: simple "wait for a pullback" rules have
-// a poor record in published backtests. This module is how that gets asked for this indicator.
+// Statistics (stat()): decisions overlap heavily in time and same-day decisions share market shocks, so the headline
+// standard error and t come from calendar-time blocks of ~60 sessions (87 calendar days): one mean per block, t across
+// blocks. Date-clustered and i.i.d. SEs and a block bootstrap are reported alongside for comparison.
 import { day, type Bar } from "./indicators.ts";
-import { computeAnchors, evaluateWithAnchors, MIN_BARS, DEFAULT_PARAMS, type Params, type Verdict } from "./premium.ts";
+import {
+  computeAnchors, evaluateWithAnchors, rawComponents, MIN_BARS, DEFAULT_PARAMS,
+  type ComponentKey, type Params, type Verdict,
+} from "./premium.ts";
+import { tHurdle, VARIANTS_TRIED } from "./variants.ts";
+
+export const HORIZONS = [5, 20, 60, 120, 250] as const;
+export const FILL_THROUGH_SENSITIVITY_BPS = [0, 10, 25, 50] as const;
+export const COMPONENT_KEYS: readonly ComponentKey[] = ["ext_ema20_atr", "ext_sma50_atr", "rsi14", "z20", "run5_atr"];
+export const VERDICTS: readonly Verdict[] = ["FAIR", "STRETCHED", "PREMIUM"];
+/** ~60 sessions in calendar days: the block length for clustered statistics. */
+export const BLOCK_DAYS = 87;
 
 export interface ReplayOptions {
   waitSessions: number;
@@ -22,150 +38,493 @@ export interface ReplayOptions {
   /** Sample every Nth session (consecutive days overlap almost entirely; 5 = weekly). */
   every: number;
   params: Params;
+  /** How far below the limit the low must trade for a fill, in bps (0 = touch). */
+  fillThroughBps: number;
 }
 
-export const DEFAULT_REPLAY: ReplayOptions = { waitSessions: 20, horizon: 60, every: 5, params: DEFAULT_PARAMS };
+export const DEFAULT_REPLAY: ReplayOptions = { waitSessions: 20, horizon: 60, every: 5, params: DEFAULT_PARAMS, fillThroughBps: 10 };
 
-export interface DecisionOutcome {
-  date: string;
-  verdict: Verdict;
-  price: number;
-  zone_high: number;
+export type Closes = Map<string, number>;
+/** Kept for callers that predate sector benchmarks. */
+export type SpyCloses = Closes;
+
+export function closesOf(bars: Bar[]): Closes {
+  return new Map(bars.map((b) => [day(b), b.c] as const));
+}
+export const spyCloses = closesOf;
+
+export interface FillResult {
   filled: boolean;
   sessions_to_fill: number | null;
-  /** Forward return of buying now, and its excess over SPY from close[t]. */
-  r_now: number;
-  excess_now: number | null;
   edge_chase: number;
   edge_skip: number;
 }
 
-export type SpyCloses = Map<string, number>;
-
-export function spyCloses(spyBars: Bar[]): SpyCloses {
-  return new Map(spyBars.map((b) => [day(b), b.c] as const));
+export interface DecisionOutcome extends FillResult {
+  ticker?: string;
+  date: string;
+  verdict: Verdict;
+  price: number;
+  zone_high: number;
+  /** Raw component values at the decision (null when a shadow line predates them). */
+  components: Record<ComponentKey, number> | null;
+  r_now: number;
+  /** Buy-now excess over SPY at the main horizon (kept for compatibility; equals excess[horizon]). */
+  excess_now: number | null;
+  /** Buy-now excess over SPY / over the sector ETF at each horizon in HORIZONS (null past the data or without a benchmark). */
+  excess: Record<number, number | null>;
+  excess_sector: Record<number, number | null> | null;
+  /** Filled only: return from the fill minus the average return of buying at each open in the wait window (sweep credited). */
+  timing_vs_window: number | null;
+  /** Fill and chase edge under each FILL_THROUGH_SENSITIVITY_BPS margin. */
+  fill_sensitivity: Record<number, { filled: boolean; edge_chase: number }>;
+  vix: number | null;
 }
 
-/**
- * Score one decision at index t of `bars`. Returns null when the horizon has not elapsed yet. `spy` missing a date
- * credits no sweep return for that leg (growth 1) rather than failing.
- */
-export function scoreDecision(
-  bars: Bar[], spy: SpyCloses, t: number, zoneHigh: number, opts: Pick<ReplayOptions, "waitSessions" | "horizon">,
-): Omit<DecisionOutcome, "verdict" | "price" | "zone_high" | "date"> | null {
-  const { waitSessions: W, horizon: H } = opts;
-  if (H < W + 1) throw new Error("horizon must be at least waitSessions + 1");
+function simulateWait(bars: Bar[], t: number, L: number, W: number, H: number, throughBps: number, growth: (a: number, b: number) => number, rNow: number, spyEnd: number): FillResult & { fillDay: number; fill: number } {
+  const threshold = L * (1 - throughBps / 1e4);
   const end = t + H;
-  if (end >= bars.length) return null;
-  const spyAt = (k: number) => spy.get(day(bars[k]));
-  const growth = (from: number, to: number) => {
-    const a = spyAt(from);
-    const b = spyAt(to);
-    return a && b ? b / a : 1;
-  };
   const endClose = bars[end].c;
-  const nowEntry = bars[t + 1].o;
-  const rNow = endClose / nowEntry - 1;
-  const spyEnd = growth(t, end) - 1;
-
   let fillDay = -1;
   let fill = NaN;
   for (let k = t + 1; k <= t + W; k++) {
-    if (bars[k].l <= zoneHigh) {
+    const b = bars[k];
+    if (b.o <= L) {
       fillDay = k;
-      fill = Math.min(bars[k].o, zoneHigh);
+      fill = b.o;
+      break;
+    }
+    if (throughBps === 0 ? b.l <= L : b.l < threshold) {
+      fillDay = k;
+      fill = L;
       break;
     }
   }
-  const filled = fillDay >= 0;
-  let rWaitChase: number;
-  let rWaitSkip: number;
-  if (filled) {
-    rWaitChase = rWaitSkip = growth(t, fillDay - 1) * (endClose / fill) - 1;
-  } else {
-    const k = t + W + 1;
-    rWaitChase = growth(t, k - 1) * (endClose / bars[k].o) - 1;
-    rWaitSkip = spyEnd;
+  if (fillDay >= 0) {
+    const r = growth(t, fillDay - 1) * (endClose / fill) - 1;
+    return { filled: true, sessions_to_fill: fillDay - t, edge_chase: r - rNow, edge_skip: r - rNow, fillDay, fill };
   }
+  const k = t + W + 1;
+  const chase = growth(t, k - 1) * (endClose / bars[k].o) - 1;
+  return { filled: false, sessions_to_fill: null, edge_chase: chase - rNow, edge_skip: spyEnd - rNow, fillDay, fill };
+}
+
+/**
+ * Score one decision at index t of `bars`. Returns null when the main horizon has not elapsed yet. A benchmark missing a
+ * date credits no sweep return for that leg (growth 1) and leaves that excess null rather than failing.
+ */
+export function scoreDecision(
+  bars: Bar[], spy: Closes, t: number, zoneHigh: number,
+  opts: Pick<ReplayOptions, "waitSessions" | "horizon"> & Partial<Pick<ReplayOptions, "fillThroughBps">>,
+  sector?: Closes | null,
+): Omit<DecisionOutcome, "verdict" | "price" | "zone_high" | "date" | "components" | "vix" | "ticker"> | null {
+  const { waitSessions: W, horizon: H } = opts;
+  const through = opts.fillThroughBps ?? DEFAULT_REPLAY.fillThroughBps;
+  if (H < W + 1) throw new Error("horizon must be at least waitSessions + 1");
+  const end = t + H;
+  if (end >= bars.length) return null;
+  const at = (m: Closes, k: number) => m.get(day(bars[k]));
+  const growth = (from: number, to: number) => {
+    const a = at(spy, from);
+    const b = at(spy, to);
+    return a && b ? b / a : 1;
+  };
+  const nowEntry = bars[t + 1].o;
+  const rNow = bars[end].c / nowEntry - 1;
+  const spyEnd = growth(t, end) - 1;
+
+  const main = simulateWait(bars, t, zoneHigh, W, H, through, growth, rNow, spyEnd);
+  const fill_sensitivity: DecisionOutcome["fill_sensitivity"] = {};
+  for (const bps of FILL_THROUGH_SENSITIVITY_BPS) {
+    const r = bps === through ? main : simulateWait(bars, t, zoneHigh, W, H, bps, growth, rNow, spyEnd);
+    fill_sensitivity[bps] = { filled: r.filled, edge_chase: r.edge_chase };
+  }
+
+  let timing: number | null = null;
+  if (main.filled) {
+    const endClose = bars[end].c;
+    let sum = 0;
+    for (let k = t + 1; k <= t + W; k++) sum += growth(t, k - 1) * (endClose / bars[k].o) - 1;
+    timing = growth(t, main.fillDay - 1) * (endClose / main.fill) - 1 - sum / W;
+  }
+
+  const excessVs = (m: Closes) => {
+    const out: Record<number, number | null> = {};
+    for (const h of HORIZONS) {
+      const e = t + h;
+      const a = at(m, t);
+      const b = e < bars.length ? at(m, e) : undefined;
+      out[h] = e < bars.length && a && b ? bars[e].c / nowEntry - 1 - (b / a - 1) : null;
+    }
+    return out;
+  };
+  const excess = excessVs(spy);
+  if (!(H in excess)) excess[H] = at(spy, t) && at(spy, end) ? rNow - spyEnd : null; // a horizon outside HORIZONS
   return {
-    filled,
-    sessions_to_fill: filled ? fillDay - t : null,
+    filled: main.filled,
+    sessions_to_fill: main.sessions_to_fill,
+    edge_chase: main.edge_chase,
+    edge_skip: main.edge_skip,
     r_now: rNow,
-    excess_now: spyAt(t) && spyAt(end) ? rNow - spyEnd : null,
-    edge_chase: rWaitChase - rNow,
-    edge_skip: rWaitSkip - rNow,
+    excess_now: excess[H] ?? null,
+    excess,
+    excess_sector: sector ? excessVs(sector) : null,
+    timing_vs_window: timing,
+    fill_sensitivity,
   };
 }
 
+export interface ReplayExtras {
+  ticker?: string;
+  sector?: Closes | null;
+  vix?: Map<string, number> | null;
+  /** Point-in-time membership: decisions only on dates the ticker was in the universe. */
+  isMember?: (date: string) => boolean;
+}
+
 /** Replay the indicator over one ticker's history: every `every`-th session from MIN_BARS until the horizon runs out. */
-export function replayTicker(bars: Bar[], spy: SpyCloses, opts: ReplayOptions = DEFAULT_REPLAY): DecisionOutcome[] {
+export function replayTicker(bars: Bar[], spy: Closes, opts: ReplayOptions = DEFAULT_REPLAY, extras: ReplayExtras = {}): DecisionOutcome[] {
   const out: DecisionOutcome[] = [];
   for (let t = MIN_BARS; t + opts.horizon < bars.length; t += opts.every) {
+    const date = day(bars[t]);
+    if (extras.isMember && !extras.isMember(date)) continue;
     const a = computeAnchors(bars.slice(0, t));
     const ev = evaluateWithAnchors(a, bars[t].c, opts.params);
-    const s = scoreDecision(bars, spy, t, ev.entry_zone.high, opts);
+    const s = scoreDecision(bars, spy, t, ev.entry_zone.high, opts, extras.sector);
     if (!s) continue;
-    out.push({ date: day(bars[t]), verdict: ev.verdict, price: bars[t].c, zone_high: ev.entry_zone.high, ...s });
+    out.push({
+      ticker: extras.ticker,
+      date,
+      verdict: ev.verdict,
+      price: bars[t].c,
+      zone_high: ev.entry_zone.high,
+      components: rawComponents(bars[t].c, a),
+      vix: extras.vix ? nearestOnOrBefore(extras.vix, date) : null,
+      ...s,
+    });
   }
   return out;
 }
 
+/** Latest value dated on or before `date` within 7 calendar days (FRED skips holidays). */
+export function nearestOnOrBefore(m: Map<string, number>, date: string): number | null {
+  const d = new Date(`${date}T00:00:00Z`);
+  for (let i = 0; i < 7; i++) {
+    const k = d.toISOString().slice(0, 10);
+    const v = m.get(k);
+    if (v !== undefined) return v;
+    d.setUTCDate(d.getUTCDate() - 1);
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// statistics
+// ---------------------------------------------------------------------------------------------------------------------
+export interface Point {
+  v: number;
+  date: string;
+}
+
 export interface Stat {
   n: number;
+  /** Pooled mean over decisions. */
   mean_bps: number | null;
+  /** Headline: calendar-time blocks (~60 sessions): SE of the mean of block means, and its t. */
   se_bps: number | null;
   t: number | null;
+  n_blocks: number;
+  block_mean_bps: number | null;
+  /** For comparison: decision-date-clustered and i.i.d. SEs of the pooled mean, and a block bootstrap. */
+  se_date_bps: number | null;
+  se_iid_bps: number | null;
+  se_boot_bps: number | null;
 }
 
-export function stat(values: number[]): Stat {
-  const n = values.length;
-  if (n === 0) return { n, mean_bps: null, se_bps: null, t: null };
-  const m = values.reduce((a, b) => a + b, 0) / n;
-  if (n < 2) return { n, mean_bps: Math.round(m * 1e4), se_bps: null, t: null };
-  const sd = Math.sqrt(values.reduce((a, b) => a + (b - m) ** 2, 0) / (n - 1));
-  const se = sd / Math.sqrt(n);
-  return { n, mean_bps: Math.round(m * 1e4), se_bps: Math.round(se * 1e4), t: se > 0 ? Math.round((m / se) * 100) / 100 : null };
+const bps = (x: number) => Math.round(x * 1e4);
+const epochBlock = (date: string) => Math.floor(new Date(`${date}T00:00:00Z`).getTime() / 86_400_000 / BLOCK_DAYS);
+
+function rng(seed: number) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
 }
 
+export function stat(pts: Point[], opts: { bootstrap?: number } = {}): Stat {
+  const n = pts.length;
+  const empty: Stat = { n, mean_bps: null, se_bps: null, t: null, n_blocks: 0, block_mean_bps: null, se_date_bps: null, se_iid_bps: null, se_boot_bps: null };
+  if (n === 0) return empty;
+  const m = pts.reduce((a, p) => a + p.v, 0) / n;
+  const out: Stat = { ...empty, mean_bps: bps(m) };
+  if (n >= 2) out.se_iid_bps = bps(Math.sqrt(pts.reduce((a, p) => a + (p.v - m) ** 2, 0) / (n - 1) / n));
+
+  const byDate = new Map<string, number>();
+  for (const p of pts) byDate.set(p.date, (byDate.get(p.date) ?? 0) + (p.v - m));
+  if (byDate.size >= 2) out.se_date_bps = bps(Math.sqrt([...byDate.values()].reduce((a, s) => a + s * s, 0)) / n);
+
+  const blocks = new Map<number, number[]>();
+  for (const p of pts) {
+    const b = epochBlock(p.date);
+    if (!blocks.has(b)) blocks.set(b, []);
+    blocks.get(b)!.push(p.v);
+  }
+  const means = [...blocks.values()].map((vs) => vs.reduce((a, b) => a + b, 0) / vs.length);
+  out.n_blocks = means.length;
+  const bm = means.reduce((a, b) => a + b, 0) / means.length;
+  out.block_mean_bps = bps(bm);
+  if (means.length >= 2) {
+    const se = Math.sqrt(means.reduce((a, x) => a + (x - bm) ** 2, 0) / (means.length - 1) / means.length);
+    out.se_bps = bps(se);
+    out.t = se > 0 ? Math.round((bm / se) * 100) / 100 : null;
+
+    const reps = opts.bootstrap ?? 500;
+    const groups = [...blocks.values()];
+    const r = rng(12345);
+    const boot: number[] = [];
+    for (let i = 0; i < reps; i++) {
+      let s = 0;
+      let c = 0;
+      for (let j = 0; j < groups.length; j++) {
+        const g = groups[Math.floor(r() * groups.length)];
+        for (const v of g) s += v;
+        c += g.length;
+      }
+      boot.push(s / c);
+    }
+    const bmean = boot.reduce((a, b) => a + b, 0) / reps;
+    out.se_boot_bps = bps(Math.sqrt(boot.reduce((a, b) => a + (b - bmean) ** 2, 0) / (reps - 1)));
+  }
+  return out;
+}
+
+const pts = (xs: DecisionOutcome[], f: (o: DecisionOutcome) => number | null | undefined): Point[] =>
+  xs.flatMap((o) => {
+    const v = f(o);
+    return v === null || v === undefined || !Number.isFinite(v) ? [] : [{ v, date: o.date }];
+  });
+
+export function pearson(a: number[], b: number[]): number | null {
+  const n = a.length;
+  if (n < 3) return null;
+  const ma = a.reduce((x, y) => x + y, 0) / n;
+  const mb = b.reduce((x, y) => x + y, 0) / n;
+  let sab = 0;
+  let saa = 0;
+  let sbb = 0;
+  for (let i = 0; i < n; i++) {
+    sab += (a[i] - ma) * (b[i] - mb);
+    saa += (a[i] - ma) ** 2;
+    sbb += (b[i] - mb) ** 2;
+  }
+  return saa > 0 && sbb > 0 ? Math.round((sab / Math.sqrt(saa * sbb)) * 1000) / 1000 : null;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// summary
+// ---------------------------------------------------------------------------------------------------------------------
 export interface VerdictSummary {
   n: number;
   fill_rate: number | null;
   median_sessions_to_fill: number | null;
-  /** Value of waiting vs buying now (positive = waiting was better). */
+  /** Value of waiting vs buying now (positive = waiting was better), all decisions, then split by fill. */
   edge_chase: Stat;
   edge_skip: Stat;
-  /** Forward excess vs SPY of simply buying now: does a PREMIUM verdict actually precede worse returns? */
+  edge_chase_filled: Stat;
+  edge_chase_unfilled: Stat;
+  /** Filled decisions: fill vs buying at a random open in the same window (negative = adverse selection). */
+  timing_vs_window: Stat;
+  /** Buy-now excess over SPY at the main horizon, and at every horizon; and over the sector ETF. */
   excess_now: Stat;
+  excess_by_horizon: Record<number, Stat>;
+  excess_sector_by_horizon: Record<number, Stat>;
+  fill_sensitivity: { through_bps: number; fill_rate: number | null; edge_chase: Stat }[];
+}
+
+export interface DecileRow {
+  decile: number;
+  n: number;
+  lo: number;
+  hi: number;
+  excess_bps: number | null;
+}
+
+export interface Prediction {
+  id: string;
+  claim: string;
+  /** true = the data agree with the literature's prediction; null = not enough data. */
+  observed: boolean | null;
+  detail: string;
 }
 
 export interface ReplaySummary {
-  options: { wait_sessions: number; horizon: number; every: number };
+  options: { wait_sessions: number; horizon: number; every: number; fill_through_bps: number; params_version?: string };
+  n: number;
+  date_range: [string, string] | null;
   by_verdict: Record<Verdict, VerdictSummary>;
+  /** Buy-now excess (main horizon) by decile of each component's raw value. */
+  component_deciles: Record<ComponentKey, DecileRow[]>;
+  component_correlations: { keys: readonly ComponentKey[]; matrix: (number | null)[][] } | null;
+  verdict_rate_by_year: Record<string, { n: number; premium_pct: number; stretched_pct: number }>;
+  verdict_rate_by_vix: Record<string, { n: number; premium_pct: number; stretched_pct: number }> | null;
+  preregistered: Prediction[];
+  promotion: { t_hurdle: number; variants_tried: number; premium_edge_chase_t: number | null; premium_excess_below_fair: boolean | null; passes: boolean };
   caveats: string[];
 }
 
-export function summarise(outcomes: DecisionOutcome[], opts: ReplayOptions = DEFAULT_REPLAY): ReplaySummary {
-  const by = {} as Record<Verdict, VerdictSummary>;
-  for (const v of ["FAIR", "STRETCHED", "PREMIUM"] as Verdict[]) {
-    const xs = outcomes.filter((o) => o.verdict === v);
-    const fills = xs.filter((o) => o.filled).map((o) => o.sessions_to_fill!).sort((a, b) => a - b);
-    by[v] = {
-      n: xs.length,
-      fill_rate: xs.length ? Math.round((fills.length / xs.length) * 1000) / 10 : null,
-      median_sessions_to_fill: fills.length ? fills[(fills.length - 1) >> 1] : null,
-      edge_chase: stat(v === "FAIR" ? [] : xs.map((o) => o.edge_chase)),
-      edge_skip: stat(v === "FAIR" ? [] : xs.map((o) => o.edge_skip)),
-      excess_now: stat(xs.flatMap((o) => (o.excess_now === null ? [] : [o.excess_now]))),
-    };
-  }
+function verdictSummary(xs: DecisionOutcome[], v: Verdict, H: number): VerdictSummary {
+  const waits = v !== "FAIR";
+  const fills = xs.filter((o) => o.filled).map((o) => o.sessions_to_fill!).sort((a, b) => a - b);
+  const rate = (k: number) => Math.round(k * 1000) / 10;
+  const byH = (f: (o: DecisionOutcome) => Record<number, number | null> | null) =>
+    Object.fromEntries(HORIZONS.map((h) => [h, stat(pts(xs, (o) => f(o)?.[h]))]));
   return {
-    options: { wait_sessions: opts.waitSessions, horizon: opts.horizon, every: opts.every },
+    n: xs.length,
+    fill_rate: waits && xs.length ? rate(fills.length / xs.length) : null,
+    median_sessions_to_fill: waits && fills.length ? fills[(fills.length - 1) >> 1] : null,
+    edge_chase: stat(waits ? pts(xs, (o) => o.edge_chase) : []),
+    edge_skip: stat(waits ? pts(xs, (o) => o.edge_skip) : []),
+    edge_chase_filled: stat(waits ? pts(xs.filter((o) => o.filled), (o) => o.edge_chase) : []),
+    edge_chase_unfilled: stat(waits ? pts(xs.filter((o) => !o.filled), (o) => o.edge_chase) : []),
+    timing_vs_window: stat(waits ? pts(xs, (o) => o.timing_vs_window) : []),
+    excess_now: stat(pts(xs, (o) => o.excess[H] ?? o.excess_now)),
+    excess_by_horizon: byH((o) => o.excess),
+    excess_sector_by_horizon: byH((o) => o.excess_sector),
+    fill_sensitivity: FILL_THROUGH_SENSITIVITY_BPS.map((b) => {
+      const ws = waits ? xs.filter((o) => o.fill_sensitivity?.[b]) : [];
+      return {
+        through_bps: b,
+        fill_rate: ws.length ? rate(ws.filter((o) => o.fill_sensitivity[b].filled).length / ws.length) : null,
+        edge_chase: stat(pts(ws, (o) => o.fill_sensitivity[b].edge_chase)),
+      };
+    }),
+  };
+}
+
+function deciles(xs: DecisionOutcome[], k: ComponentKey, H: number): DecileRow[] {
+  const rows = xs
+    .filter((o) => o.components && Number.isFinite(o.components[k]) && (o.excess[H] ?? o.excess_now) !== null)
+    .map((o) => ({ x: o.components![k], y: (o.excess[H] ?? o.excess_now)! }))
+    .sort((a, b) => a.x - b.x);
+  if (rows.length < 10) return [];
+  const out: DecileRow[] = [];
+  for (let d = 0; d < 10; d++) {
+    const part = rows.slice(Math.floor((d * rows.length) / 10), Math.floor(((d + 1) * rows.length) / 10));
+    if (!part.length) continue;
+    out.push({
+      decile: d + 1,
+      n: part.length,
+      lo: Math.round(part[0].x * 1000) / 1000,
+      hi: Math.round(part[part.length - 1].x * 1000) / 1000,
+      excess_bps: bps(part.reduce((a, r) => a + r.y, 0) / part.length),
+    });
+  }
+  return out;
+}
+
+function rates(xs: DecisionOutcome[], key: (o: DecisionOutcome) => string | null) {
+  const g = new Map<string, DecisionOutcome[]>();
+  for (const o of xs) {
+    const k = key(o);
+    if (k === null) continue;
+    if (!g.has(k)) g.set(k, []);
+    g.get(k)!.push(o);
+  }
+  const pct = (a: number, b: number) => Math.round((a / b) * 1000) / 10;
+  return Object.fromEntries(
+    [...g.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, os]) => [
+      k,
+      { n: os.length, premium_pct: pct(os.filter((o) => o.verdict === "PREMIUM").length, os.length), stretched_pct: pct(os.filter((o) => o.verdict === "STRETCHED").length, os.length) },
+    ]),
+  );
+}
+
+export const vixBucket = (v: number | null) => (v === null ? null : v < 15 ? "a <15" : v < 20 ? "b 15-20" : v < 30 ? "c 20-30" : "d >=30");
+
+export function summarise(outcomes: DecisionOutcome[], opts: ReplayOptions = DEFAULT_REPLAY, paramsVersion?: string): ReplaySummary {
+  const H = opts.horizon;
+  const by = {} as Record<Verdict, VerdictSummary>;
+  for (const v of VERDICTS) by[v] = verdictSummary(outcomes.filter((o) => o.verdict === v), v, H);
+
+  const withComp = outcomes.filter((o) => o.components);
+  const component_deciles = Object.fromEntries(COMPONENT_KEYS.map((k) => [k, deciles(outcomes, k, H)])) as Record<ComponentKey, DecileRow[]>;
+  const component_correlations = withComp.length >= 3
+    ? { keys: COMPONENT_KEYS, matrix: COMPONENT_KEYS.map((a) => COMPONENT_KEYS.map((b) => pearson(withComp.map((o) => o.components![a]), withComp.map((o) => o.components![b])))) }
+    : null;
+  const anyVix = outcomes.some((o) => o.vix !== null && o.vix !== undefined);
+
+  const prem = by.PREMIUM;
+  const fair = by.FAIR;
+  const premEx = prem.excess_now.mean_bps;
+  const fairEx = fair.excess_now.mean_bps;
+  const preregistered: Prediction[] = [
+    {
+      id: "P1",
+      claim: "PREMIUM buy-now excess over SPY at the main horizon is at least FAIR's (continuation, not reversal)",
+      observed: premEx === null || fairEx === null ? null : premEx >= fairEx,
+      detail: `PREMIUM ${premEx ?? "n/a"} bps (n=${prem.excess_now.n}) vs FAIR ${fairEx ?? "n/a"} bps (n=${fair.excess_now.n})`,
+    },
+    {
+      id: "P2",
+      claim: "Waiting then chasing loses to buying now for PREMIUM (edge_chase < 0)",
+      observed: prem.edge_chase.mean_bps === null ? null : prem.edge_chase.mean_bps < 0,
+      detail: `PREMIUM edge_chase ${prem.edge_chase.mean_bps ?? "n/a"} bps, block t ${prem.edge_chase.t ?? "n/a"}`,
+    },
+    {
+      id: "P3",
+      claim: "Skip does worse than chase for PREMIUM (unfilled names keep running)",
+      observed: prem.edge_skip.mean_bps === null || prem.edge_chase.mean_bps === null ? null : prem.edge_skip.mean_bps < prem.edge_chase.mean_bps,
+      detail: `skip ${prem.edge_skip.mean_bps ?? "n/a"} vs chase ${prem.edge_chase.mean_bps ?? "n/a"} bps`,
+    },
+    {
+      id: "P4",
+      claim: "Fills are adversely selected: a fill does worse than a random entry in the same window (timing_vs_window < 0)",
+      observed: prem.timing_vs_window.mean_bps === null ? null : prem.timing_vs_window.mean_bps < 0,
+      detail: `PREMIUM timing_vs_window ${prem.timing_vs_window.mean_bps ?? "n/a"} bps (n=${prem.timing_vs_window.n})`,
+    },
+  ];
+
+  const hurdle = tHurdle();
+  const premT = prem.edge_chase.t;
+  const premBelow = premEx === null || fairEx === null ? null : premEx < fairEx;
+  const dates = outcomes.map((o) => o.date).sort();
+  return {
+    options: { wait_sessions: opts.waitSessions, horizon: H, every: opts.every, fill_through_bps: opts.fillThroughBps, ...(paramsVersion ? { params_version: paramsVersion } : {}) },
+    n: outcomes.length,
+    date_range: dates.length ? [dates[0], dates[dates.length - 1]] : null,
     by_verdict: by,
+    component_deciles,
+    component_correlations,
+    verdict_rate_by_year: rates(outcomes, (o) => o.date.slice(0, 4)),
+    verdict_rate_by_vix: anyVix ? rates(outcomes, (o) => vixBucket(o.vix ?? null)) : null,
+    preregistered,
+    promotion: {
+      t_hurdle: hurdle,
+      variants_tried: VARIANTS_TRIED.length,
+      premium_edge_chase_t: premT,
+      premium_excess_below_fair: premBelow,
+      passes: premT !== null && premT >= hurdle && premBelow === true,
+    },
     caveats: [
-      "Decisions overlap in time (every-Nth sampling reduces, does not remove, it); SE is optimistic.",
-      "Survivorship: only tickers that still have bars are replayed.",
-      "FAIR has no wait leg (its zone top is the price); only excess_now applies.",
-      `Params ${DEFAULT_PARAMS === opts.params ? "default" : "custom"} and uncalibrated.`,
+      "Headline se_bps / t use ~60-session calendar blocks (one mean per block); se_date_bps / se_iid_bps / se_boot_bps are for comparison. Even block SEs are optimistic when adjacent blocks overlap a 60-session horizon.",
+      "Survivorship: only tickers the data source still serves are replayed; delisting returns are not included.",
+      "FAIR has no wait leg (its zone top is the price); only the excess fields apply.",
+      `Fills need the low to trade ${opts.fillThroughBps} bps through the limit (or an open at or below it); see fill_sensitivity.`,
+      "Stock legs are measured from the next open; the SPY / sector legs from the decision close.",
+      `Params ${opts.params === DEFAULT_PARAMS ? "default" : "custom"} and uncalibrated. Promotion needs block t >= ${hurdle} on the held-out test period (design.md §7).`,
     ],
+  };
+}
+
+/** Split outcomes at `testFrom` (design.md §7 held-out period) and summarise each part. */
+export function splitSummary(outcomes: DecisionOutcome[], testFrom: string, opts: ReplayOptions = DEFAULT_REPLAY, paramsVersion?: string) {
+  return {
+    test_from: testFrom,
+    train: summarise(outcomes.filter((o) => o.date < testFrom), opts, paramsVersion),
+    test: summarise(outcomes.filter((o) => o.date >= testFrom), opts, paramsVersion),
   };
 }

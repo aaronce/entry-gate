@@ -1,6 +1,6 @@
 # Entry-premium indicator — design
 
-_Status: shadow, `v0-uncalibrated`, 2026-11-27._
+_Status: shadow, `v1-uncalibrated`, 2026-11-29 (v0 2026-11-27)._
 
 ## 1. Problem
 
@@ -24,6 +24,25 @@ from such rules in three ways:
 None of those differences is evidence that it works. They are the reasons it is worth testing, which is why it ships in
 shadow mode.
 
+**Literature review (2026-11-29).** A review of the academic and practitioner evidence found little support for the
+core premise in US large caps over a 60-session horizon:
+
+- **Distance above moving averages predicts continuation.** Avramov, Kaplanski & Subrahmanyam (moving-average
+  distance) and the 52-week-high effect (George & Hwang 2004) find stocks stretched above their averages, or near
+  their highs, go on to *outperform* over 1–6 months.
+- **Waiting for a dip costs money.** AQR's "Hold the Dip" (2025) tested 196 dip-buying variants on the S&P 500;
+  they trail buy-and-hold by about 1.1% a year. Estrada (2026) finds returns after S&P 500 dips no higher than
+  after an average month.
+- **Short-term reversal survives only in a narrow corner.** It holds over days to about two weeks, on returns net of
+  the market or industry (Blitz et al. 2013; Da, Liu & Schaumburg 2014). It shows up in no-news moves and in
+  low-turnover stocks, and is stronger when the VIX is high (Nagel 2012; Medhat & Schmeling 2022). It is much
+  weaker after earnings.
+- **The fixed thresholds are conventions, not findings.** RSI 70/30, 2σ bands and 2–3 ATR have no out-of-sample
+  support in US large caps.
+
+v1 responds by keeping the two moving-average components but giving them the least weight (§4). Every other change is
+to the evaluation and to the logging (§6–§8), so the shadow log can test the narrow case rather than assume it.
+
 ## 3. Convention: anchors versus judged price
 
 - **Anchors** (EMA20, SMA50, ATR14, the 20-day mean and std, the close five sessions back, and the Wilder RSI averages)
@@ -42,6 +61,20 @@ bisection, and changing bars after `t` cannot change the verdict at `t`. A test 
 ## 4. Score
 
 See the README table. Each component is linearly ramped to a 0–100 heat value, and the score is their weighted mean.
+
+The v1 weights are:
+
+| Component | Weight |
+|---|---|
+| `ext_ema20_atr` | 0.10 |
+| `ext_sma50_atr` | 0.10 |
+| `rsi14` | 0.25 |
+| `z20` | 0.25 |
+| `run5_atr` | 0.30 |
+
+So each moving-average extension component weighs less than every other component. The v0 weights were 0.30 / 0.20 /
+0.20 / 0.15 / 0.15. The five-session burst carries the most weight because it is the only component with some support
+for near-term reversal (§2). The ramps and cut-offs are unchanged from v0, and both are still priors.
 The cut-offs are: below 35 `FAIR`, 35 up to 60 `STRETCHED`, 60 or more `PREMIUM`.
 A flat 20-day window (σ = 0) has z = 0. A zero ATR is refused, because no normalisation is possible.
 
@@ -61,32 +94,92 @@ and `median_sessions_to_fill` show how often it did historically.
 
 ## 6. Counterfactual scoring (`replay.ts`)
 
-For a decision at index `t` with zone top `L`:
+For a decision at index `t` with zone top `L` and fill margin `ε` (`fillThroughBps`, default 10 bps):
 
 | leg | entry | carry while waiting |
 |---|---|---|
 | buy now | `open[t+1]` | — |
-| wait | first `k ∈ [t+1, t+W]` with `low[k] ≤ L`, at `min(open[k], L)` | SPY `close[t] → close[k−1]` |
+| wait | the first `k ∈ [t+1, t+W]` with `open[k] ≤ L` (filled at the open) or `low[k] < L·(1−ε)` (filled at `L`) | SPY `close[t] → close[k−1]` |
 | wait, unfilled, chase | `open[t+W+1]` | SPY `close[t] → close[t+W]` |
-| wait, unfilled, skip | never; stays in SPY to `t+H` | SPY `close[t] → close[t+H]` |
+| wait, unfilled, skip | never; stays in SPY until `t+H` | SPY `close[t] → close[t+H]` |
 
 Both legs are valued at `close[t+H]`. Defaults: `W = 20`, `H = 60`, and replays sample every fifth session.
-`edge = r_wait − r_now`. The same function scores the historical replay, the per-ticker `history` in a snapshot, and the
-live shadow log, so all three answer the same question in the same way.
+`edge = r_wait − r_now`. The same function scores the historical replay, the per-ticker `history` in a snapshot, and
+the live shadow log.
+
+**Fills need a trade-through.** A touch (`low ≤ L`, which was v0's rule and is ε = 0 here) is a poor proxy for a real
+fill (Lo, MacKinlay & Zhang 2002). Every summary therefore also reports `fill_sensitivity`: fill rate and `edge_chase`
+at ε = 0, 10, 25 and 50 bps.
+
+**Statistics.** Consecutive decisions overlap by about 55 of their 60 sessions, and decisions on the same day share
+market shocks. So the headline `se_bps` / `t` come from **calendar-time blocks**: decisions are grouped into blocks of
+87 calendar days (about 60 sessions), one mean is taken per block, and t is computed across the block means. For
+comparison each `Stat` also carries the date-clustered SE, the i.i.d. SE and a 500-draw block bootstrap. Even the block
+SE is somewhat optimistic, because adjacent blocks still overlap through the 60-session horizon.
+
+**Outputs, per verdict:**
+- `edge_chase` and `edge_skip`, also split into filled and unfilled decisions.
+- `timing_vs_window`: the fill's return minus the average return of buying at each open in the same wait window. A
+  negative value means adverse selection.
+- `excess_by_horizon`: buy-now excess over SPY at 5, 20, 60, 120 and 250 sessions.
+- `excess_sector_by_horizon`: the same over the sector ETF, when one is known.
+- `fill_sensitivity`.
+
+**Outputs, across all decisions:**
+- `component_deciles`: buy-now excess by decile of each raw component.
+- `component_correlations`: the five-by-five correlation matrix.
+- `verdict_rate_by_year` and `verdict_rate_by_vix`: how often PREMIUM and STRETCHED fire.
+- `preregistered`: the §7 predictions and whether the data agree with them.
+- `promotion`: the §7 test.
 
 ## 7. Path to anything live
 
+**Pre-registered predictions** (written 2026-11-29, before any v1 replay was run). The literature predicts:
+
+- **P1:** PREMIUM's buy-now excess return at 60 sessions is **at least** FAIR's.
+- **P2:** PREMIUM's `edge_chase` is **negative**.
+- **P3:** skip does worse than chase.
+- **P4:** fills are adversely selected (`timing_vs_window` < 0).
+
+Every summary reports whether the data agree with each one. Promotion needs the data to *overturn* P1 and P2.
+
 Nothing should read the shadow log to make a trade decision until all of the following hold:
 
-1. A multi-name replay over a broad universe (at least 8 years) shows `PREMIUM.edge_chase` > 0 with t > 2 **and**
-   `PREMIUM.excess_now` below `FAIR.excess_now`, on both a train and a test split. Any parameter change bumps
-   `PARAMS_VERSION`.
-2. The live shadow log has at least 60 scored `PREMIUM`/`STRETCHED` lines agreeing in sign with the replay.
-3. A human decides to wire it in. The likely first use is capping the limit price on a new entry at the zone top,
-   not blocking the buy.
+1. **Replay.** A replay over the point-in-time S&P 500 universe (`--membership`) clears both of these on the
+   held-out test period (`TEST_FROM` = 2023-01-01 in `src/variants.ts`; nothing may be tuned on data from that date
+   on) **and** on the train period:
+   - `PREMIUM.edge_chase` is positive, with a **block t ≥ `tHurdle()`**. The hurdle is at least 3 (Harvey, Liu & Zhu
+     2016), raised to the Bonferroni bound once enough variants have been tried.
+   - `PREMIUM.excess_now` is below `FAIR.excess_now`.
 
-## 8. Not in v0
+   `promotion.passes` in a summary reports this test.
+2. **Variant registry.** Every variant replayed or shadow-logged is a row in `VARIANTS_TRIED`, added *before* it is
+   run and never removed, so the hurdle counts everything that was looked at. Any parameter change bumps
+   `PARAMS_VERSION`. A deflated-Sharpe or PBO check across variants is not implemented yet: it needs per-variant
+   return series from at least a few registered variants.
+3. **Live shadow log.** At least 60 scored `PREMIUM`/`STRETCHED` lines of the current `PARAMS_VERSION` agree in sign
+   with the replay.
+4. **Human decision.** A human decides to wire it in. The likely first use is capping the limit price on a new entry
+   at the zone top, and only in the conditional case (§2): no recent news, high VIX. It would never block a buy.
 
-- No intraday bars. ATR and anchors are daily, and only the price is live.
-- No earnings-gap awareness. A post-earnings gap will read `PREMIUM`, which may or may not be right.
-- No sector or market-relative stretch. The whole market being stretched is the risk gate's job.
+**Survivorship.** The replay scores a name only on dates it was a member. A delisted name is included only if the
+market-data source still serves its bars. The output's `coverage.no_bars` counts the ones it could not get, and
+delisting returns are never included. This is a known, reported gap.
+
+## 8. Context fields (shadow only) and what is still missing
+
+Each snapshot carries a `context` block (`src/context.ts`) that is **never an input to the score**:
+- the 5-day return, and the same net of SPY and of the stock's sector ETF (given with `sector_etf`);
+- the largest one-day return over 21 sessions;
+- the largest opening gap over 20 sessions, in ATRs;
+- the 20-day average volume and its ratio to the 250-day average;
+- given `earnings=YYYY-MM-DD[:bmo|amc]`, the reaction session, the sessions since it, and its gap in percent and ATRs.
+
+The client adds the VIX close. Together these let the shadow log isolate the news, residual, VIX, turnover and spike
+cases from §2.
+
+Still missing:
+- No intraday bars. ATR and the anchors are daily; only the price is live.
+- Volume is from the configured feed. The free IEX feed is a small slice of consolidated volume, so only the ratio is
+  comparable across stocks, not true turnover.
+- No earnings dates of its own. The caller supplies them.

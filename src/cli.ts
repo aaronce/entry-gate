@@ -3,10 +3,19 @@
 //   node src/cli.ts snapshot NVDA [AAPL ...] [--history] [--as-of YYYY-MM-DD]
 //   node src/cli.ts record '{"as_of":"2026-11-27","tickers":["NVDA",{"ticker":"AAPL","bought":true}]}'
 //   node src/cli.ts report
-//   node src/cli.ts replay NVDA [AAPL ...] [--years 5] [--every 5]      historical counterfactual over the given names
-import { day } from "./indicators.ts";
-import { AlpacaData } from "./market-data.ts";
-import { DEFAULT_REPLAY, replayTicker, spyCloses, summarise, type DecisionOutcome } from "./replay.ts";
+//   node src/cli.ts replay [TICKER ...] [--years 9] [--every 5] [--membership sp500.csv] [--sectors members.json]
+//                          [--test-from YYYY-MM-DD] [--fill-through-bps 10] [--no-vix]
+//     Historical counterfactual. With --membership and no tickers it replays every name in the point-in-time universe,
+//     scoring a decision only on dates the name was a member. --sectors adds sector-relative excess. VIX (FRED VIXCLS)
+//     is attached unless --no-vix; a FRED failure just leaves it null. Output: train / test summaries split at
+//     --test-from (default TEST_FROM) plus coverage.
+import * as fs from "node:fs";
+import { day, type Bar } from "./indicators.ts";
+import { AlpacaData, fetchVixCloses } from "./market-data.ts";
+import { PARAMS_VERSION } from "./premium.ts";
+import { DEFAULT_REPLAY, closesOf, replayTicker, splitSummary, type DecisionOutcome } from "./replay.ts";
+import { isMemberOn, parseMembershipCsv, parseSectorMap, tickersInWindow } from "./universe.ts";
+import { TEST_FROM } from "./variants.ts";
 import { parseRecordInput, record, report } from "./shadow.ts";
 import { normaliseTicker, snapshot } from "./service.ts";
 import { isMain } from "./is-main.ts";
@@ -33,7 +42,7 @@ function flags(argv: string[]) {
   return { pos, f };
 }
 
-const USAGE = "Usage: cli.ts snapshot TICKER... [--history] [--as-of YYYY-MM-DD] | record '<json>' | report | replay TICKER... [--years N] [--every N]";
+const USAGE = "Usage: cli.ts snapshot TICKER... [--history] [--as-of YYYY-MM-DD] | record '<json>' | report | replay [TICKER...] [--years N] [--every N] [--membership CSV] [--sectors JSON] [--test-from DATE] [--fill-through-bps N] [--no-vix]";
 
 export async function main(argv = process.argv.slice(2)) {
   loadEnv();
@@ -55,22 +64,68 @@ export async function main(argv = process.argv.slice(2)) {
   if (sub === "report") return print(await report(md));
   if (sub === "replay") {
     const { pos, f } = flags(rest);
-    if (pos.length === 0) throw new Error(USAGE);
-    const years = Number(f.years ?? 5);
+    const years = Number(f.years ?? 9);
     const every = Number(f.every ?? DEFAULT_REPLAY.every);
+    const fillThroughBps = Number(f["fill-through-bps"] ?? DEFAULT_REPLAY.fillThroughBps);
+    const testFrom = typeof f["test-from"] === "string" ? f["test-from"] : TEST_FROM;
     const sessions = Math.ceil(years * 252) + DEFAULT_REPLAY.horizon + 60;
-    const opts = { ...DEFAULT_REPLAY, every };
-    const spy = spyCloses(await md.dailyBars("SPY", sessions));
+    const opts = { ...DEFAULT_REPLAY, every, fillThroughBps };
+    const spyBars = await md.dailyBars("SPY", sessions);
+    if (spyBars.length === 0) throw new Error("no SPY bars");
+    const spy = closesOf(spyBars);
+    const windowFrom = day(spyBars[0]);
+    const windowTo = day(spyBars[spyBars.length - 1]);
+
+    const spells = typeof f.membership === "string" ? parseMembershipCsv(fs.readFileSync(f.membership, "utf8")) : null;
+    const sectorOf = typeof f.sectors === "string" ? parseSectorMap(JSON.parse(fs.readFileSync(f.sectors, "utf8"))) : new Map<string, string>();
+    const tickers = pos.length ? pos.map(normaliseTicker) : spells ? tickersInWindow(spells, windowFrom, windowTo) : [];
+    if (tickers.length === 0) throw new Error(USAGE);
+
+    let vix: Map<string, number> | null = null;
+    const notes: string[] = [];
+    if (!f["no-vix"]) {
+      try {
+        vix = await fetchVixCloses();
+      } catch (e: any) {
+        notes.push(`VIX unavailable: ${e?.message ?? e}`);
+      }
+    }
+    const sectorBars = new Map<string, Map<string, number>>();
+    const sectorCloses = async (etf: string | undefined) => {
+      if (!etf) return null;
+      if (!sectorBars.has(etf)) sectorBars.set(etf, closesOf(await md.dailyBars(etf, sessions)));
+      return sectorBars.get(etf)!;
+    };
+
     const all: DecisionOutcome[] = [];
-    const perTicker: Record<string, { from: string | null; decisions: number }> = {};
-    for (const raw of pos) {
-      const t = normaliseTicker(raw);
-      const bars = await md.dailyBars(t, sessions);
-      const o = bars.length > 60 + opts.horizon ? replayTicker(bars, spy, opts) : [];
-      perTicker[t] = { from: bars[0] ? day(bars[0]) : null, decisions: o.length };
+    const coverage = { requested: tickers.length, replayed: 0, no_bars: [] as string[], too_short: [] as string[], errors: [] as string[] };
+    for (const t of tickers) {
+      let bars: Bar[];
+      try {
+        bars = await md.dailyBars(t, sessions);
+      } catch (e: any) {
+        coverage.errors.push(`${t}: ${e?.message ?? e}`);
+        continue;
+      }
+      if (bars.length === 0) {
+        coverage.no_bars.push(t);
+        continue;
+      }
+      if (bars.length <= 60 + opts.horizon) {
+        coverage.too_short.push(t);
+        continue;
+      }
+      const o = replayTicker(bars, spy, opts, {
+        ticker: t,
+        sector: await sectorCloses(sectorOf.get(t)),
+        vix,
+        isMember: spells ? (d) => isMemberOn(spells, t, d) : undefined,
+      });
+      if (o.length) coverage.replayed++;
       all.push(...o);
     }
-    return print({ tickers: perTicker, ...summarise(all, opts) });
+    if (spells) notes.push(`${coverage.no_bars.length} universe names had no bars from the data source (delisted or renamed): survivorship is reduced, not removed; delisting returns are not included`);
+    return print({ params_version: PARAMS_VERSION, window: [windowFrom, windowTo], coverage, notes, ...splitSummary(all, testFrom, opts, PARAMS_VERSION) });
   }
   throw new Error(USAGE);
 }

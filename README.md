@@ -9,7 +9,7 @@ It uses price action only: no fundamentals and no news. It is built as pure Type
 append-only **shadow log** scored against what happened later, and a read-only Alpaca client that uses the data API and
 never the trading API. On top of that it has a small HTTP API.
 
-> **Status: shadow / uncalibrated (`params_version: v0-uncalibrated`).** Simple "wait for a pullback" rules often lose to
+> **Status: shadow / uncalibrated (`params_version: v1-uncalibrated`).** Simple "wait for a pullback" rules often lose to
 > buying immediately once the cost of missed rallies is counted. So this indicator's thresholds are untested starting guesses. Use `replay` and the
 > shadow `report` to find out whether waiting for its zone beats buying now, before anything acts on it.
 
@@ -33,8 +33,8 @@ Requires Node ≥ 22.18. Node runs the `.ts` files directly, and there are no ru
 | Route | |
 |---|---|
 | `GET /healthz` | always open |
-| `GET /v1/entry/:ticker` | `?history=1` adds the per-ticker replay; `?as_of=YYYY-MM-DD` judges that close |
-| `GET /v1/entry?tickers=A,B,C` | up to 25 per request; `{results, errors}` |
+| `GET /v1/entry/:ticker` | `?history=1` adds the per-ticker replay; `?as_of=YYYY-MM-DD` judges that close; `?sector_etf=XLK` and `?earnings=YYYY-MM-DD[:bmo\|amc]` fill the shadow-only `context` block |
+| `GET /v1/entry?tickers=A,B,C` | up to 25 per request; `{results, errors}`; `sector_etfs=` and `earnings=` are comma lists aligned with `tickers` |
 | `POST /v1/shadow/score` | body `{"lines":[…]}`: scores a shadow log the caller keeps (same lines `record` writes); stateless |
 
 `/v1/*` requires `Authorization: Bearer <ENTRY_GATE_API_KEY>`. The server fails closed: until the Alpaca keys and
@@ -43,7 +43,7 @@ Requires Node ≥ 22.18. Node runs the `.ts` files directly, and there are no ru
 `ENTRY_GATE_CACHE_TTL_S` seconds (default 60). Status codes: 400 bad input, 401 missing or wrong key, 404 unknown symbol,
 422 too little history, 502 Alpaca failure.
 
-Example (synthetic data, a +18% ten-day rally out of a range):
+Example from v0 (synthetic data, a +18% ten-day rally out of a range). v1 responses use the v1 weights and add a `context` block:
 
 ```json
 {
@@ -79,13 +79,15 @@ on one component:
 
 | Component | Meaning | Ramp (0 → 100) | Weight |
 |---|---|---|---|
-| `ext_ema20_atr` | (price − EMA20) / ATR14 | 0.5 → 3.0 | 0.30 |
-| `ext_sma50_atr` | (price − SMA50) / ATR14 | 1.0 → 6.0 | 0.20 |
-| `rsi14` | Wilder RSI with the price as a provisional close | 55 → 80 | 0.20 |
-| `z20` | (price − 20-day mean) / 20-day std | 0.5 → 2.5 | 0.15 |
-| `run5_atr` | (price − close 5 sessions back) / ATR14 | 0.5 → 4.0 | 0.15 |
+| `ext_ema20_atr` | (price − EMA20) / ATR14 | 0.5 → 3.0 | 0.10 |
+| `ext_sma50_atr` | (price − SMA50) / ATR14 | 1.0 → 6.0 | 0.10 |
+| `rsi14` | Wilder RSI with the price as a provisional close | 55 → 80 | 0.25 |
+| `z20` | (price − 20-day mean) / 20-day std | 0.5 → 2.5 | 0.25 |
+| `run5_atr` | (price − close 5 sessions back) / ATR14 | 0.5 → 4.0 | 0.30 |
 
-The verdict comes from the score: below 35 is `FAIR`, 35 up to 60 is `STRETCHED`, and 60 or more is `PREMIUM`. Measuring in ATRs makes a 5%
+The two moving-average components carry the least weight: in v1 each counts for less than every other component. A
+literature review (`docs/design.md` §2) found that distance above the moving averages tends to come before
+continuation, not reversal. They stay in the score but at low weight. The verdict comes from the score: below 35 is `FAIR`, 35 up to 60 is `STRETCHED`, and 60 or more is `PREMIUM`. Measuring in ATRs makes a 5%
 move mean "a lot" for a utility and "not much" for a high-volatility semiconductor.
 
 **Entry zone.** Every component rises with price, so the score never falls as price goes up. That makes it possible to
@@ -99,7 +101,9 @@ See [`docs/design.md`](docs/design.md) for the full spec, including the no-look-
 ## Measuring whether it works
 
 ```bash
-node src/cli.ts replay NVDA AAPL MSFT AMZN --years 8 --every 5
+# Point-in-time S&P 500 universe (ticker,date_added,date_removed CSV), sector-relative excess, VIX from FRED:
+node src/cli.ts replay --membership sp500_membership.csv --sectors sp500-members.json --years 9
+node src/cli.ts replay NVDA AAPL MSFT AMZN --years 8 --every 5 --fill-through-bps 25
 node src/cli.ts record '{"as_of":"2026-11-27","tickers":["NVDA",{"ticker":"AAPL","bought":true,"buy_readiness":76}]}'
 node src/cli.ts report
 ```
@@ -116,7 +120,10 @@ Both strategies are valued at the close 60 sessions after the decision. `edge_*`
 number means waiting was better. `excess_now` asks the underlying question: do `PREMIUM` entries actually underperform
 SPY more than `FAIR` ones?
 
-Read the caveats in the output: decisions overlap in time, so the standard errors are optimistic, and only names that still trade are replayed.
+Fills require the price to trade 10 bps through the limit, not just touch it. The headline t-stats use
+calendar-time blocks of about 60 sessions rather than single decisions, because decisions overlap. The replay reports
+separate train and test summaries, split at 2023-01-01. Each summary also reports the pre-registered predictions and
+whether the §7 promotion test passes. Read `docs/design.md` §6–§7 before drawing conclusions from any number.
 
 ## Layout
 

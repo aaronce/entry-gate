@@ -10,9 +10,13 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { day, type Bar } from "./indicators.ts";
 import type { MarketData } from "./market-data.ts";
-import { PARAMS_VERSION, type Verdict } from "./premium.ts";
-import { DEFAULT_REPLAY, scoreDecision, spyCloses, summarise, type DecisionOutcome, type ReplayOptions, type ReplaySummary } from "./replay.ts";
-import { normaliseTicker, snapshot, InputError, type Snapshot } from "./service.ts";
+import type { Context } from "./context.ts";
+import { PARAMS_VERSION, type ComponentKey, type Verdict } from "./premium.ts";
+import {
+  COMPONENT_KEYS, DEFAULT_REPLAY, closesOf, scoreDecision, summarise,
+  type DecisionOutcome, type ReplayOptions, type ReplaySummary,
+} from "./replay.ts";
+import { normaliseTicker, snapshot, InputError, SECTOR_ETFS, type Snapshot } from "./service.ts";
 
 export const DEFAULT_SHADOW_PATH = path.join(import.meta.dirname, "../data/entry-shadow.jsonl");
 export const shadowPath = () => process.env.ENTRY_GATE_SHADOW_PATH || DEFAULT_SHADOW_PATH;
@@ -43,6 +47,13 @@ export interface EntryLine {
   params_version: string;
   bought?: boolean;
   buy_readiness?: number;
+  /** Optional shadow-analysis fields (design.md §8); older lines lack them and are still scored. */
+  components?: Partial<Record<ComponentKey, { value: number; heat: number; weight: number }>>;
+  levels?: Record<string, number>;
+  context?: Context | null;
+  /** The stock's sector ETF (a sector-relative excess needs it) and the VIX close at the decision. */
+  sector_etf?: string | null;
+  vix_close?: number | null;
 }
 
 export function parseRecordInput(raw: unknown): RecordInput {
@@ -85,6 +96,10 @@ export function buildLine(s: Snapshot, t: RecordTicker, as_of: string, ts: strin
     kind: "entry", ts, as_of, ticker: s.ticker, verdict: s.verdict, score: s.score, price: s.price,
     zone_low: s.entry_zone.low, zone_high: s.entry_zone.high, premium_pct: s.entry_zone.premium_pct, params_version: s.params_version,
   };
+  line.components = s.components;
+  line.levels = s.levels;
+  line.context = s.context;
+  line.sector_etf = s.context?.sector_etf ?? null;
   if (t.bought !== undefined) line.bought = t.bought;
   if (t.buy_readiness !== undefined) line.buy_readiness = t.buy_readiness;
   return line;
@@ -124,17 +139,35 @@ export interface ShadowReport {
   scored: number;
   pending: number;
   unscorable: { ticker: string; as_of: string; reason: string }[];
+  params_version: string;
+  /** Lines of the CURRENT params_version only (verdicts from different versions are never pooled). */
   all: ReplaySummary;
-  /** Only lines recorded with bought: true. */
+  /** Same, only lines recorded with bought: true. */
   bought: ReplaySummary;
+  /** Every params_version in the log, each summarised on its own. */
+  by_params_version: Record<string, { lines: number; scored: number; all: ReplaySummary }>;
 }
 
-/** Pure scoring of log lines against bars already fetched (barsByTicker must cover as_of + horizon). */
+/** The raw component values a line carries, or null if it predates them / is incomplete. */
+function lineComponents(l: EntryLine): Record<ComponentKey, number> | null {
+  const c = l.components;
+  if (!c) return null;
+  const out = {} as Record<ComponentKey, number>;
+  for (const k of COMPONENT_KEYS) {
+    const v = c[k]?.value;
+    if (typeof v !== "number" || !Number.isFinite(v)) return null;
+    out[k] = v;
+  }
+  return out;
+}
+
+/** Pure scoring of log lines against bars already fetched (barsByTicker must cover as_of + horizon; sector ETFs too). */
 export function scoreLog(
   lines: EntryLine[], barsByTicker: Record<string, Bar[]>, spyBars: Bar[], opts: ReplayOptions = DEFAULT_REPLAY,
 ): ShadowReport {
-  const spy = spyCloses(spyBars);
-  const scored: (DecisionOutcome & { bought?: boolean })[] = [];
+  const spy = closesOf(spyBars);
+  const sectorCloses = new Map<string, Map<string, number>>();
+  const scored: (DecisionOutcome & { bought?: boolean; params_version: string })[] = [];
   const unscorable: ShadowReport["unscorable"] = [];
   let pending = 0;
   for (const l of lines) {
@@ -144,20 +177,36 @@ export function scoreLog(
       unscorable.push({ ticker: l.ticker, as_of: l.as_of, reason: "no bar on as_of" });
       continue;
     }
-    const s = scoreDecision(bars, spy, t, l.zone_high, opts);
+    let sector: Map<string, number> | null = null;
+    if (l.sector_etf && barsByTicker[l.sector_etf]) {
+      if (!sectorCloses.has(l.sector_etf)) sectorCloses.set(l.sector_etf, closesOf(barsByTicker[l.sector_etf]));
+      sector = sectorCloses.get(l.sector_etf)!;
+    }
+    const s = scoreDecision(bars, spy, t, l.zone_high, opts, sector);
     if (!s) {
       pending++;
       continue;
     }
-    scored.push({ date: l.as_of, verdict: l.verdict, price: l.price, zone_high: l.zone_high, bought: l.bought, ...s });
+    scored.push({
+      ticker: l.ticker, date: l.as_of, verdict: l.verdict, price: l.price, zone_high: l.zone_high, bought: l.bought,
+      components: lineComponents(l), vix: typeof l.vix_close === "number" ? l.vix_close : null,
+      params_version: l.params_version ?? "unknown", ...s,
+    });
   }
+  const versions = [...new Set(lines.map((l) => l.params_version ?? "unknown"))].sort();
+  const current = scored.filter((o) => o.params_version === PARAMS_VERSION);
   return {
     lines: lines.length,
     scored: scored.length,
     pending,
     unscorable,
-    all: summarise(scored, opts),
-    bought: summarise(scored.filter((o) => o.bought === true), opts),
+    params_version: PARAMS_VERSION,
+    all: summarise(current, opts, PARAMS_VERSION),
+    bought: summarise(current.filter((o) => o.bought === true), opts, PARAMS_VERSION),
+    by_params_version: Object.fromEntries(versions.map((v) => {
+      const xs = scored.filter((o) => o.params_version === v);
+      return [v, { lines: lines.filter((l) => (l.params_version ?? "unknown") === v).length, scored: xs.length, all: summarise(xs, opts, v) }];
+    })),
   };
 }
 
@@ -179,7 +228,9 @@ export function parseScoreLines(raw: unknown): EntryLine[] {
     if (typeof l.as_of !== "string" || !DATE_RE.test(l.as_of)) throw bad("as_of must be YYYY-MM-DD");
     if (!["FAIR", "STRETCHED", "PREMIUM"].includes(l.verdict)) throw bad("verdict must be FAIR / STRETCHED / PREMIUM");
     if (typeof l.zone_high !== "number" || !(l.zone_high > 0)) throw bad("zone_high must be a positive number");
-    return { ...l, kind: "entry", ticker: normaliseTicker(l.ticker) };
+    const etf = typeof l.sector_etf === "string" ? l.sector_etf.toUpperCase() : null;
+    // Only the SPDR sector ETFs: a posted line must not make the service fetch arbitrary symbols.
+    return { ...l, kind: "entry", ticker: normaliseTicker(l.ticker), sector_etf: etf && SECTOR_ETFS.has(etf) ? etf : null };
   });
 }
 
@@ -188,7 +239,7 @@ export async function reportLines(md: MarketData, lines: EntryLine[], opts: Repl
   if (lines.length === 0) return scoreLog([], {}, [], opts);
   const earliest = lines.reduce((m, l) => (l.as_of < m ? l.as_of : m), lines[0].as_of);
   const sessions = Math.ceil(((Date.now() - new Date(`${earliest}T00:00:00Z`).getTime()) / 86_400_000) * 0.72) + 10;
-  const tickers = [...new Set(lines.map((l) => l.ticker))];
+  const tickers = [...new Set([...lines.map((l) => l.ticker), ...lines.flatMap((l) => (l.sector_etf ? [l.sector_etf] : []))])];
   const barsByTicker: Record<string, Bar[]> = {};
   for (const t of tickers) barsByTicker[t] = await md.dailyBars(t, sessions);
   const spyBars = await md.dailyBars("SPY", sessions);

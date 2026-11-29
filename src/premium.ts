@@ -17,7 +17,13 @@ import {
   type Bar, type RsiState,
 } from "./indicators.ts";
 
-export const PARAMS_VERSION = "v0-uncalibrated";
+/**
+ * v1 (2026-11-29): the two moving-average extension components keep their place but carry the least weight (0.10 each);
+ * RSI and z20 0.25 each, the five-session burst 0.30. Literature review (docs/design.md §2): distance above the moving
+ * averages tends to precede continuation, not reversal, at 1-6 months, while the short burst is the only component with
+ * some support for near-term reversal. Ramps and cut-offs unchanged. v0 was 0.30 / 0.20 / 0.20 / 0.15 / 0.15.
+ */
+export const PARAMS_VERSION = "v1-uncalibrated";
 
 /** Completed bars required: SMA50 plus slack for the ATR/RSI seeds to settle. */
 export const MIN_BARS = 60;
@@ -41,15 +47,15 @@ export interface Params {
 export const DEFAULT_PARAMS: Params = {
   components: {
     // (price - EMA20) / ATR14: the main "how far has it run from its short trend" measure.
-    ext_ema20_atr: { lo: 0.5, hi: 3.0, weight: 0.3 },
+    ext_ema20_atr: { lo: 0.5, hi: 3.0, weight: 0.1 },
     // (price - SMA50) / ATR14: distance from the medium trend.
-    ext_sma50_atr: { lo: 1.0, hi: 6.0, weight: 0.2 },
+    ext_sma50_atr: { lo: 1.0, hi: 6.0, weight: 0.1 },
     // Wilder RSI14 with `p` as the provisional close.
-    rsi14: { lo: 55, hi: 80, weight: 0.2 },
+    rsi14: { lo: 55, hi: 80, weight: 0.25 },
     // (price - 20-day mean) / 20-day std: Bollinger z.
-    z20: { lo: 0.5, hi: 2.5, weight: 0.15 },
+    z20: { lo: 0.5, hi: 2.5, weight: 0.25 },
     // (price - close 5 sessions back) / ATR14: a short burst.
-    run5_atr: { lo: 0.5, hi: 4.0, weight: 0.15 },
+    run5_atr: { lo: 0.5, hi: 4.0, weight: 0.3 },
   },
   fairBelow: 35,
   premiumAt: 60,
@@ -193,7 +199,7 @@ export interface Evaluation {
   score: number;
   components: Record<ComponentKey, ComponentView>;
   entry_zone: EntryZone;
-  levels: { last_close: number; ema20: number; sma50: number; atr14: number; low_20d: number; high_20d: number };
+  levels: { last_close: number; ema20: number; sma50: number; atr14: number; mean20: number; std20: number; low_20d: number; high_20d: number };
   params_version: string;
   summary: string;
 }
@@ -229,6 +235,8 @@ export function evaluateWithAnchors(a: Anchors, p: number, params: Params = DEFA
       ema20: round(a.ema20, 4),
       sma50: round(a.sma50, 4),
       atr14: round(a.atr14, 4),
+      mean20: round(a.mean20, 4),
+      std20: round(a.std20, 4),
       low_20d: round(a.low_20d, 4),
       high_20d: round(a.high_20d, 4),
     },
