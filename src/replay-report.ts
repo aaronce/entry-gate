@@ -37,6 +37,9 @@ export function replayMarkdown(r: any): string {
   return [
     `## entry-gate replay — ${n(r.params_version)}`,
     "",
+    ...((c.errors?.length ?? 0) > 0
+      ? [`> **INCOMPLETE RUN: ${c.errors.length} of ${n(c.requested)} tickers failed to fetch.** The results below are biased towards the names that loaded; do not interpret them. First error: ${String(c.errors[0]).trim().slice(0, 160)}`, ""]
+      : []),
     `Window ${n(r.window?.[0])} to ${n(r.window?.[1])}; held-out test from ${n(r.test_from)}.`,
     `Coverage: ${n(c.replayed)} of ${n(c.requested)} tickers replayed; ${c.no_bars?.length ?? 0} without bars, ${c.too_short?.length ?? 0} too short, ${c.errors?.length ?? 0} errors.`,
     ...(r.notes?.length ? ["", ...r.notes.map((x: string) => `- ${x}`)] : []),

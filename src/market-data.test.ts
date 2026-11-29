@@ -70,4 +70,44 @@ describe("AlpacaData", () => {
     const m = parseFredCsv("observation_date,VIXCLS\n2026-11-25,16.2\n2026-11-26,.\n2026-11-27,15.9\nbad,1\n");
     expect([...m.entries()]).toEqual([["2026-11-25", 16.2], ["2026-11-27", 15.9]]);
   });
+
+  it("retries 429 and 5xx with backoff (honouring Retry-After), but not 4xx; gives up after maxRetries", async () => {
+    const sleeps: number[] = [];
+    const statuses = [429, 503, 200];
+    let calls = 0;
+    const fetchImpl = (async () => {
+      const st = statuses[calls++] ?? 200;
+      return st === 200
+        ? new Response(JSON.stringify({ trade: { p: 10, t: "2026-11-27T15:00:00Z" } }))
+        : new Response("slow down", { status: st, headers: st === 429 ? { "retry-after": "3" } : {} });
+    }) as typeof fetch;
+    const md = new AlpacaData({ keyId: "k", secretKey: "s", now, fetchImpl, maxPerMinute: 0, backoffMs: 100, sleep: async (ms) => { sleeps.push(ms); } });
+    expect(await md.latestTrade("NVDA")).toEqual({ price: 10, t: "2026-11-27T15:00:00Z" });
+    expect(calls).toBe(3);
+    expect(sleeps).toEqual([3000, 200]); // Retry-After 3s beats the 100 ms first backoff; then 2^1 x 100 ms
+
+    let n = 0;
+    const always429 = new AlpacaData({ keyId: "k", secretKey: "s", now, maxPerMinute: 0, maxRetries: 2, backoffMs: 0, sleep: async () => {},
+      fetchImpl: (async () => (n++, new Response("x", { status: 429 }))) as typeof fetch });
+    await expect(always429.latestTrade("NVDA")).rejects.toMatchObject({ status: 429 });
+    expect(n).toBe(3);
+
+    let m = 0;
+    const notFound = new AlpacaData({ keyId: "k", secretKey: "s", now, maxPerMinute: 0, backoffMs: 0, sleep: async () => {},
+      fetchImpl: (async () => (m++, new Response("x", { status: 422 }))) as typeof fetch });
+    await expect(notFound.latestTrade("ZZZ")).rejects.toMatchObject({ status: 422 });
+    expect(m).toBe(1);
+  });
+
+  it("paces requests to maxPerMinute", async () => {
+    const sleeps: number[] = [];
+    const md = new AlpacaData({ keyId: "k", secretKey: "s", now, maxPerMinute: 600, sleep: async (ms) => { sleeps.push(ms); },
+      fetchImpl: (async () => new Response(JSON.stringify({ trade: null }))) as typeof fetch });
+    await Promise.all([md.latestTrade("A"), md.latestTrade("B"), md.latestTrade("C")]);
+    // 600/min = one per 100 ms: the 2nd and 3rd calls wait ~100 and ~200 ms.
+    expect(sleeps.length).toBe(2);
+    expect(sleeps[0]).toBeGreaterThan(50);
+    expect(sleeps[1]).toBeGreaterThan(sleeps[0]);
+  });
 });
+

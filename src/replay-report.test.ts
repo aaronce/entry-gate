@@ -18,6 +18,11 @@ describe("replay markdown digest", () => {
     expect(md).toMatch(/- a note/);
   });
 
+  it("flags an incomplete run in bold", () => {
+    const md = replayMarkdown({ coverage: { requested: 10, replayed: 4, errors: ["X: Alpaca 429 on /v2/stocks/X/bars"] }, train: { n: 0 }, test: { n: 0 } });
+    expect(md).toMatch(/\*\*INCOMPLETE RUN: 1 of 10 tickers failed to fetch\.\*\*/);
+  });
+
   it("reports a failed run plainly", () => {
     expect(replayMarkdown({ error: "no SPY bars" })).toMatch(/\*\*Failed:\*\* no SPY bars/);
   });

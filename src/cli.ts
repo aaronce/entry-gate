@@ -134,6 +134,7 @@ export async function main(argv = process.argv.slice(2)) {
     }
     progress(tickers.length);
     if (spells) notes.push(`${coverage.no_bars.length} universe names had no bars from the data source (delisted or renamed): survivorship is reduced, not removed; delisting returns are not included`);
+    if (coverage.errors.length) notes.push(`INCOMPLETE: ${coverage.errors.length} of ${coverage.requested} tickers failed to fetch after retries; results are biased towards the names that loaded. Do not interpret this run.`);
     return print({ params_version: PARAMS_VERSION, window: [windowFrom, windowTo], coverage, notes, ...splitSummary(all, testFrom, opts, PARAMS_VERSION) });
   }
   throw new Error(USAGE);

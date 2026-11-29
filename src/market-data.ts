@@ -24,10 +24,21 @@ export interface AlpacaDataOptions {
   fetchImpl?: typeof fetch;
   /** Clock for the lookback window (tests). */
   now?: () => Date;
+  /** Client-side pacing: at most this many requests a minute (Alpaca's free data plan allows 200). 0 = unpaced. */
+  maxPerMinute?: number;
+  /** Retries after a 429 / 5xx / network error, with exponential backoff (Retry-After honoured). */
+  maxRetries?: number;
+  /** Backoff base in ms (tests use 0). */
+  backoffMs?: number;
+  sleep?: (ms: number) => Promise<void>;
 }
 
+const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
 export class AlpacaData implements MarketData {
-  private readonly o: Required<Omit<AlpacaDataOptions, "fetchImpl" | "now">> & { fetchImpl: typeof fetch; now: () => Date };
+  private readonly o: Required<AlpacaDataOptions>;
+  /** Earliest time the next request may start (pacing). */
+  private nextSlot = 0;
 
   constructor(opts: AlpacaDataOptions) {
     if (!opts.keyId || !opts.secretKey) throw new Error("ALPACA_API_KEY and ALPACA_SECRET_KEY are required");
@@ -36,8 +47,22 @@ export class AlpacaData implements MarketData {
       baseUrl: DATA_URL,
       fetchImpl: globalThis.fetch,
       now: () => new Date(),
+      maxPerMinute: 190,
+      maxRetries: 6,
+      backoffMs: 1000,
+      sleep: defaultSleep,
       ...opts,
     } as any;
+  }
+
+  /** Reserve the next request slot; concurrent callers queue behind each other. */
+  private async pace(): Promise<void> {
+    if (!(this.o.maxPerMinute > 0)) return;
+    const gap = 60_000 / this.o.maxPerMinute;
+    const now = Date.now();
+    const at = Math.max(now, this.nextSlot);
+    this.nextSlot = at + gap;
+    if (at > now) await this.o.sleep(at - now);
   }
 
   static fromEnv(env: NodeJS.ProcessEnv = process.env): AlpacaData {
@@ -45,20 +70,40 @@ export class AlpacaData implements MarketData {
       keyId: env.ALPACA_API_KEY ?? "",
       secretKey: env.ALPACA_SECRET_KEY ?? "",
       feed: env.ALPACA_DATA_FEED || "iex",
+      ...(env.ALPACA_MAX_RPM ? { maxPerMinute: Number(env.ALPACA_MAX_RPM) } : {}),
     });
   }
 
   private async get(path: string, params: Record<string, string>): Promise<any> {
     const url = new URL(path, this.o.baseUrl);
     for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
-    const res = await this.o.fetchImpl(url, {
-      headers: { "APCA-API-KEY-ID": this.o.keyId, "APCA-API-SECRET-KEY": this.o.secretKey, accept: "application/json" },
-    });
-    if (!res.ok) {
+    for (let attempt = 0; ; attempt++) {
+      await this.pace();
+      let res: Response;
+      try {
+        res = await this.o.fetchImpl(url, {
+          headers: { "APCA-API-KEY-ID": this.o.keyId, "APCA-API-SECRET-KEY": this.o.secretKey, accept: "application/json" },
+        });
+      } catch (e: any) {
+        if (attempt >= this.o.maxRetries) throw new MarketDataError(`Alpaca request failed on ${url.pathname}: ${e?.message ?? e}`, 0);
+        await this.o.sleep(this.backoff(attempt, null));
+        continue;
+      }
+      if (res.ok) return res.json();
+      const retryable = res.status === 429 || res.status >= 500;
       const body = await res.text().catch(() => "");
-      throw new MarketDataError(`Alpaca ${res.status} on ${url.pathname}: ${body.slice(0, 200)}`, res.status);
+      if (!retryable || attempt >= this.o.maxRetries) {
+        throw new MarketDataError(`Alpaca ${res.status} on ${url.pathname}: ${body.slice(0, 200)}`, res.status);
+      }
+      await this.o.sleep(this.backoff(attempt, res.headers.get("retry-after")));
     }
-    return res.json();
+  }
+
+  /** Exponential backoff (1, 2, 4 ... s, capped at 60 s), or the server's Retry-After when it is longer. */
+  private backoff(attempt: number, retryAfter: string | null): number {
+    const exp = Math.min(60_000, this.o.backoffMs * 2 ** attempt);
+    const ra = retryAfter !== null && /^\d+$/.test(retryAfter.trim()) ? Number(retryAfter) * 1000 : 0;
+    return Math.max(exp, Math.min(ra, 120_000));
   }
 
   async dailyBars(symbol: string, sessions: number): Promise<Bar[]> {
