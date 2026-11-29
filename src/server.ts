@@ -4,6 +4,7 @@
 //   GET /v1/entry/:ticker            ?history=1   include the ~2-year per-ticker replay
 //                                    ?as_of=YYYY-MM-DD   judge that day's close instead of the latest trade
 //   GET /v1/entry?tickers=A,B,C      up to MAX_BATCH tickers, same query flags
+//   POST /v1/shadow/score            body {"lines":[...]}: score a caller-kept shadow log (stateless; see shadow.ts)
 //
 // Auth: when ENTRY_GATE_API_KEY is set every /v1 route needs "Authorization: Bearer <key>".
 // Responses are cached per (ticker, flags) for ENTRY_GATE_CACHE_TTL_S seconds (default 60).
@@ -13,8 +14,11 @@ import { AlpacaData, MarketDataError, type MarketData } from "./market-data.ts";
 import { PARAMS_VERSION } from "./premium.ts";
 import { isMain } from "./is-main.ts";
 import { InputError, snapshot, type Snapshot, type SnapshotOptions } from "./service.ts";
+import { parseScoreLines, reportLines } from "./shadow.ts";
 
 export const MAX_BATCH = 25;
+/** POST body limit for /v1/shadow/score. */
+export const MAX_BODY_BYTES = 4 * 1024 * 1024;
 
 export interface AppOptions {
   apiKey?: string;
@@ -46,10 +50,17 @@ export function createHandler(md: MarketData, opts: AppOptions = {}): Handler {
       res.end(JSON.stringify(body));
     };
     const url = new URL(req.url ?? "/", "http://localhost");
-    if (req.method !== "GET") return send(405, { error: "method not allowed" });
-    if (url.pathname === "/healthz") return send(200, { ok: true, params_version: PARAMS_VERSION });
-    if (!url.pathname.startsWith("/v1/")) return send(404, { error: "not found" });
+    if (url.pathname === "/healthz" && req.method === "GET") return send(200, { ok: true, params_version: PARAMS_VERSION });
+    if (!url.pathname.startsWith("/v1/")) return send(req.method === "GET" ? 404 : 405, { error: req.method === "GET" ? "not found" : "method not allowed" });
     if (opts.apiKey && !bearerOk(req.headers.authorization, opts.apiKey)) return send(401, { error: "unauthorized" });
+    if (url.pathname === "/v1/shadow/score") {
+      if (req.method !== "POST") return send(405, { error: "method not allowed" });
+      readJson(req)
+        .then((body) => reportLines(md, parseScoreLines(body)))
+        .then((r) => send(200, r), (e) => sendError(send, e));
+      return;
+    }
+    if (req.method !== "GET") return send(405, { error: "method not allowed" });
 
     const so: SnapshotOptions = {
       history: ["1", "true"].includes(url.searchParams.get("history") ?? ""),
@@ -74,6 +85,30 @@ export function createHandler(md: MarketData, opts: AppOptions = {}): Handler {
     }
     send(404, { error: "not found" });
   };
+}
+
+function readJson(req: http.IncomingMessage): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    req.on("data", (c: Buffer) => {
+      size += c.length;
+      if (size > MAX_BODY_BYTES) {
+        reject(new InputError(`body over ${MAX_BODY_BYTES} bytes`));
+        req.destroy();
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on("end", () => {
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+      } catch {
+        reject(new InputError("body is not valid JSON"));
+      }
+    });
+    req.on("error", reject);
+  });
 }
 
 function bearerOk(header: string | undefined, key: string): boolean {

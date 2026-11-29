@@ -3,7 +3,7 @@ import type { AddressInfo } from "node:net";
 import { day } from "./indicators.ts";
 import { MarketDataError, type MarketData } from "./market-data.ts";
 import { configProblem, createHandler, MAX_BATCH } from "./server.ts";
-import { barsFromCloses, FakeData, flatThenRally } from "./test-helpers.ts";
+import { barsFromCloses, FakeData, flatThenRally, walk } from "./test-helpers.ts";
 
 const bars = barsFromCloses(flatThenRally(120, 10, 0.18));
 const today = day(bars.at(-1)!);
@@ -90,5 +90,25 @@ describe("server", () => {
     expect(configProblem(alpaca)).toMatch(/ENTRY_GATE_API_KEY/);
     expect(configProblem({ ...alpaca, ENTRY_GATE_API_KEY: "x" })).toBeNull();
     expect(configProblem({ ...alpaca, ENTRY_GATE_ALLOW_NO_AUTH: "1" })).toBeNull();
+  });
+
+  it("POST /v1/shadow/score scores caller-supplied lines statelessly", async () => {
+    const closes = [...flatThenRally(120, 10, 0.18), ...walk(80, 3, 118)];
+    const long = barsFromCloses(closes);
+    const md = new FakeData({ NVDA: long, SPY: barsFromCloses(walk(closes.length, 8, 400)) });
+    const s = await serve(md, { apiKey: "k" });
+    const auth = { authorization: "Bearer k", "content-type": "application/json" };
+    const line = { kind: "entry", as_of: day(long[129]), ticker: "NVDA", verdict: "PREMIUM", score: 80, price: long[129].c, zone_low: 1, zone_high: long[129].c * 0.95, premium_pct: 5, params_version: "v0-uncalibrated", bought: true };
+    try {
+      const r: any = await (await fetch(`${s.base}/v1/shadow/score`, { method: "POST", headers: auth, body: JSON.stringify({ lines: [line] }) })).json();
+      expect(r).toMatchObject({ lines: 1, scored: 1, pending: 0 });
+      expect(r.bought.by_verdict.PREMIUM.n).toBe(1);
+      expect((await fetch(`${s.base}/v1/shadow/score`, { method: "POST", headers: auth, body: "{nope" })).status).toBe(400);
+      expect((await fetch(`${s.base}/v1/shadow/score`, { method: "POST", headers: auth, body: JSON.stringify({ lines: [{ ...line, verdict: "MEH" }] }) })).status).toBe(400);
+      expect((await fetch(`${s.base}/v1/shadow/score`, { method: "POST", body: "{}" })).status).toBe(401);
+      expect((await fetch(`${s.base}/v1/shadow/score`, { headers: auth })).status).toBe(405);
+    } finally {
+      await s.close();
+    }
   });
 });

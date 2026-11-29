@@ -162,7 +162,29 @@ export function scoreLog(
 }
 
 export async function report(md: MarketData, file = shadowPath(), opts: ReplayOptions = DEFAULT_REPLAY): Promise<ShadowReport> {
-  const lines = readShadowLog(file);
+  return reportLines(md, readShadowLog(file), opts);
+}
+
+/** Maximum lines POST /v1/shadow/score accepts (about two years of a dozen candidates a day). */
+export const MAX_SCORE_LINES = 10_000;
+
+/** Validate caller-supplied shadow lines (the trader keeps its own log and posts it here). */
+export function parseScoreLines(raw: unknown): EntryLine[] {
+  const lines = (raw as any)?.lines;
+  if (!Array.isArray(lines)) throw new InputError('body must be {"lines":[<entry lines>]}');
+  if (lines.length > MAX_SCORE_LINES) throw new InputError(`at most ${MAX_SCORE_LINES} lines per request`);
+  return lines.map((l: any, i: number): EntryLine => {
+    const bad = (f: string) => new InputError(`line ${i}: ${f}`);
+    if (!l || typeof l !== "object") throw bad("not an object");
+    if (typeof l.as_of !== "string" || !DATE_RE.test(l.as_of)) throw bad("as_of must be YYYY-MM-DD");
+    if (!["FAIR", "STRETCHED", "PREMIUM"].includes(l.verdict)) throw bad("verdict must be FAIR / STRETCHED / PREMIUM");
+    if (typeof l.zone_high !== "number" || !(l.zone_high > 0)) throw bad("zone_high must be a positive number");
+    return { ...l, kind: "entry", ticker: normaliseTicker(l.ticker) };
+  });
+}
+
+/** Score supplied lines: fetch each ticker's bars (and SPY) far enough back to cover the earliest as_of. */
+export async function reportLines(md: MarketData, lines: EntryLine[], opts: ReplayOptions = DEFAULT_REPLAY): Promise<ShadowReport> {
   if (lines.length === 0) return scoreLog([], {}, [], opts);
   const earliest = lines.reduce((m, l) => (l.as_of < m ? l.as_of : m), lines[0].as_of);
   const sessions = Math.ceil(((Date.now() - new Date(`${earliest}T00:00:00Z`).getTime()) / 86_400_000) * 0.72) + 10;

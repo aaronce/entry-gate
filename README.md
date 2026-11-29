@@ -35,6 +35,7 @@ Requires Node ≥ 22.18. Node runs the `.ts` files directly, and there are no ru
 | `GET /healthz` | always open |
 | `GET /v1/entry/:ticker` | `?history=1` adds the per-ticker replay; `?as_of=YYYY-MM-DD` judges that close |
 | `GET /v1/entry?tickers=A,B,C` | up to 25 per request; `{results, errors}` |
+| `POST /v1/shadow/score` | body `{"lines":[…]}`: scores a shadow log the caller keeps (same lines `record` writes); stateless |
 
 `/v1/*` requires `Authorization: Bearer <ENTRY_GATE_API_KEY>`. The server fails closed: until the Alpaca keys and
 `ENTRY_GATE_API_KEY` are set it still starts (so `/healthz` answers, with `configured: false`) but every `/v1` route returns
