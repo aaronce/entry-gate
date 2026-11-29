@@ -67,9 +67,6 @@ jobs:
           ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
           ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
           ALPACA_DATA_FEED: sip
-          # The status-quo entry cap is a private parameter: read from a repository secret, never from an input
-          # (inputs are shown on public run pages) and never written to the output.
-          STUDY_CAP_BPS: ${{ secrets.STUDY_CAP_BPS }}
           NODE_OPTIONS: --max-old-space-size=10240
           YEARS: ${{ inputs.years }}
           TICKERS: ${{ inputs.tickers }}

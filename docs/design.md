@@ -319,8 +319,8 @@ does better. The caller's own details live with the caller; only the generic des
 - **Arms.** A (status quo): buy limit at close x (1 + c), one session, skip on non-fill (money stays in SPY). B: limit
   at the close, one session, skip. C: limit at close - k x ATR, k in {0.25, 0.5, 1}, resting N in {1, 3, 5}
   sessions, with chase and skip variants (18 arms). D: market at the next open (the reference every edge is
-  measured against). SPY while waiting. The replay takes `c` from the `--cap-bps` CLI parameter, so no caller
-  value is stored in this repository.
+  measured against). SPY while waiting. For the replay `c` is 150 bps (`STATUS_QUO_CAP_BPS`), overridable with
+  `--cap-bps`.
 - **Headline.** `B - A` at 60 sessions, daily calendar-time series, Newey-West t, **and** t at least the hurdle in
   train and test. Every other arm, horizon (3, 20, 250) and split is descriptive.
 - **Predictions (competing, from the papers).** Nagel: `B - A` and `C - A` are positive only in the top VIX tercile
@@ -334,9 +334,10 @@ does better. The caller's own details live with the caller; only the generic des
 ### Amendments (written before the first run of S-D, S-C or S-E)
 - **S-E decision rule.** The clause "or the best pre-named arm in the top VIX tercile" is **void**: no arm other than
   `B - A` was named, and one cannot be named after seeing results. Only `B - A` can change the recommendation.
-- **S-E status-quo cap.** `c` is read from the `STUDY_CAP_BPS` secret in CI and is never printed. If it is absent the
-  run still completes: arm A and the `B - A` headline are reported as not computed, and the S-E decision is "keep the
-  status quo".
+- **S-E status-quo cap.** `c` is `STATUS_QUO_CAP_BPS` in `src/study.ts` (150 bps), hard-coded on the owner's explicit
+  instruction. An earlier amendment, written before any run, had planned to read it from a CI secret instead;
+  `--cap-bps` or `$STUDY_CAP_BPS` still override it. A run with no cap at all (an explicit `null` in code) leaves arm A
+  and the `B - A` headline not computed, and the S-E decision is then "keep the status quo".
 - **Decision rules are applied mechanically.** `src/study-report.ts` evaluates them from the output: a headline passes
   only if both its daily Newey-West t and its block t reach the hurdle, in train **and** test.
 - **Tercile cut points** (VIX, relative volume) come from train-period decisions only.

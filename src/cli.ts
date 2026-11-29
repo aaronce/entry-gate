@@ -16,7 +16,7 @@ import { PARAMS_VERSION } from "./premium.ts";
 import { DEFAULT_REPLAY, closesOf, replayTicker, splitSummary, type DecisionOutcome } from "./replay.ts";
 import { isMemberOn, parseMembershipCsv, parseSectorMap, tickersInWindow } from "./universe.ts";
 import { TEST_FROM } from "./variants.ts";
-import { analyzeStudy, sampleDatesOf, studyTicker, type Rec } from "./study.ts";
+import { analyzeStudy, sampleDatesOf, STATUS_QUO_CAP_BPS, studyTicker, type Rec } from "./study.ts";
 import { parseRecordInput, record, report } from "./shadow.ts";
 import { normaliseTicker, snapshot } from "./service.ts";
 import { isMain } from "./is-main.ts";
@@ -139,13 +139,13 @@ export async function main(argv = process.argv.slice(2)) {
     return print({ params_version: PARAMS_VERSION, window: [windowFrom, windowTo], coverage, notes, ...splitSummary(all, testFrom, opts, PARAMS_VERSION) });
   }
   if (sub === "study") {
-    // Registered studies S-D, S-C, S-E (design.md §9). The status-quo cap comes from --cap-bps or $STUDY_CAP_BPS
-    // (a repository secret in CI); it is never written to the output.
+    // Registered studies S-D, S-C, S-E (design.md §9). The status-quo cap defaults to STATUS_QUO_CAP_BPS; --cap-bps or
+    // $STUDY_CAP_BPS overrides it.
     const { pos, f } = flags(rest);
     const years = Number(f.years ?? 9);
     const testFrom = typeof f["test-from"] === "string" ? f["test-from"] : TEST_FROM;
     const capRaw = typeof f["cap-bps"] === "string" ? f["cap-bps"] : process.env.STUDY_CAP_BPS;
-    const capBps = capRaw !== undefined && capRaw !== "" && Number.isFinite(Number(capRaw)) ? Number(capRaw) : null;
+    const capBps = capRaw !== undefined && capRaw !== "" && Number.isFinite(Number(capRaw)) ? Number(capRaw) : STATUS_QUO_CAP_BPS;
     const sessions = Math.ceil(years * 252) + 60 + 60 + 250;
     const spyBars = await md.dailyBars("SPY", sessions);
     if (spyBars.length === 0) throw new Error("no SPY bars");
@@ -163,7 +163,6 @@ export async function main(argv = process.argv.slice(2)) {
     } catch (e: any) {
       notes.push(`VIX unavailable: ${e?.message ?? e}`);
     }
-    if (capBps === null) notes.push("No status-quo cap supplied: arm A and the B-A headline were not computed.");
     const sampleDates = sampleDatesOf(spyBars);
     const sectorCloses = new Map<string, Map<string, number>>();
     const sectorFor = async (etf: string | undefined) => {

@@ -19,6 +19,8 @@ export const D1_W = 20;
 export const THROUGH_BPS = 10;
 export const GAP_NEWS_ATR = 1.5;
 export const SAMPLE_EVERY = 5;
+/** The status-quo entry cap above the close, in bps. Hard-coded by the owner's decision (2026-11-29); `--cap-bps` overrides it. */
+export const STATUS_QUO_CAP_BPS = 150;
 
 export interface Arm {
   id: string;
