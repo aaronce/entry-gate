@@ -27,9 +27,14 @@ shadow mode.
 **Literature review (2026-11-29).** A review of the academic and practitioner evidence found little support for the
 core premise in US large caps over a 60-session horizon:
 
-- **Distance above moving averages predicts continuation.** Avramov, Kaplanski & Subrahmanyam (moving-average
-  distance) and the 52-week-high effect (George & Hwang 2004) find stocks stretched above their averages, or near
-  their highs, go on to *outperform* over 1–6 months. George & Hwang's results are equal-weighted only, and a
+- **Slow trend continues; fast extension inside a trend reverses.**
+  - **Slow trend:** Avramov, Kaplanski & Subrahmanyam find a slow moving-average ratio (the 21-day over the 200-day
+    average) predicts *higher* returns over 1–12 months. So does nearness to the 52-week high (George & Hwang 2004).
+  - **Fast extension:** holding that slow ratio fixed, the same paper finds fast extension predicts *lower* next-month
+    returns. Last month's return has slope −2.47 (t −7.13); price above the 200-day average −0.19 (t −2.74).
+  - **For the gate:** its components (EMA20/SMA50 distance in ATRs, RSI, z-score, 5-day burst) are fast measures.
+  - **History:** this was misread as "extension predicts continuation" until the 2026-11-29 cover-to-cover read. P1
+    was built on that misreading. George & Hwang's results are equal-weighted only, and a
   value-weighted replication (Hou, Xue & Zhang) mostly fails to reproduce them.
 - **Waiting for a dip costs money.** AQR's "Hold the Dip" (2025) tested 196 dip-buying variants on the S&P 500;
   they trail buy-and-hold by about 1.1% a year. That figure is a footnote on price-index returns; with dividends
