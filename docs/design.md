@@ -256,3 +256,82 @@ Still missing:
 - Volume is from the configured feed. The free IEX feed is a small slice of consolidated volume, so only the ratio is
   comparable across stocks, not true turnover.
 - No earnings dates of its own. The caller supplies them.
+
+## 9. Registered studies (2026-11-29, written before any of them was run)
+
+Source: a review of eight key papers read cover to cover (kept outside this repository). Everything below is
+registered **before** the code that computes it exists. It is the only thing the next replay may report as a result;
+anything else is descriptive. Train is 2017-08 to 2022-12, test is 2023-01 onward. **No design choice may be made
+from test data.** All registered arms and splits are counted in `VARIANTS_TRIED` (field `arms`), and the t hurdle is
+the larger of 3 and the Bonferroni bound over that total.
+
+**Population for all studies.** Point-in-time S&P 500 names (`universe/`), decisions on every 5th session of the SPY
+calendar (the same dates for every ticker, so cross-sections are comparable), anchors from completed bars only,
+entry at the next open, everything valued at a common end date, SPY as the waiting asset.
+
+### S-A: descriptive context fields (no hypothesis)
+Added to the snapshot `context` (and so to every shadow line): the slow trend ratio `mad` (21-day average over
+200-day average of closes), `ret21_pct`, `ret_2_6m_pct` (return from 126 to 21 sessions back), `dist_high_252_pct`,
+`burst_net_atr` (5-day return net of the sector ETF, in ATRs of the stock), `month_end` (judged date within the last
+3 weekdays of its month; holidays ignored), `dollar_volume_20d` and the existing volume ratio. Turnover proper needs
+shares outstanding, which Alpaca does not serve: the volume ratio is the proxy, and that is a stated limitation.
+
+### S-D: diagnostics (descriptive; predictions are what the papers imply, not promotion tests)
+- **D1 placebo decomposition.** Every decision is run through one fixed wait: a limit 1 ATR below the close, 20
+  sessions, chase on non-fill. The edge is split into SPY carry `(G-1)`, entry advantage `(F-S)` and the cross term
+  `(G-1)(F-1)`, where G is SPY growth to the fill (or to the chase entry), F is the stock's gross return from the fill
+  to the end date and S its gross return from the next open. Reported by verdict, period, VIX bucket and year.
+  *Prediction:* carry is a positive share of the test-period edge and near zero in train; the entry advantage is
+  similar across verdicts (the verdict has no timing information).
+- **D2 Fama-MacBeth.** Per date, cross-sectional OLS of 60-session buy-now excess on z-scored regressors. Model 1: the
+  five components. Model 2: model 1 plus `ret21`, `mad`, `ret_2_6m`, `dist_high_252`. Slopes averaged over dates,
+  Newey-West t with 12 lags (60-session outcomes on 5-session spacing). *Prediction (AKS, Appendix B/D10):* the
+  component slopes shrink toward zero and lose significance in model 2, while `ret21` carries a negative slope. If so,
+  the gate is a repackaged short-term reversal signal.
+- **D3 horizon split.** Decile tables of buy-now excess over sessions 1-5, 1-21 and 22-60, and a 3x3 double sort of
+  `run5_atr` against `mad`. *Prediction:* the negative heat slope sits in sessions 1-21 and fades in 22-60; the best
+  cell is high `mad` with low heat.
+
+### S-C: option (c), the delay test (run once)
+- **Event.** On each decision date, the top decile of `burst_net_atr` across the S&P 500 names with a value (at least
+  50 names that date). The raw `run5_atr` decile is recorded as a second, descriptive event definition.
+- **Arms.** Buy at the next open (`d0`), or after 1, 3, 5 or 10 sessions (`d1`, `d3`, `d5`, `d10`) with the money in
+  SPY meanwhile and no limit price. All valued at `d0` entry + 60 sessions.
+- **Headline.** `d5 - d0`, event decisions, **net of the placebo**: the same difference for decile 2-9 decisions on the
+  same dates. Statistic: the daily calendar-time series of the net difference with Newey-West (5 lags), and a
+  block-t cross-check.
+- **Predictions.** `d5 - d0 > 0`; `d10 ≈ d5`; `d10` no better than `d5`. Larger for no-news bursts (news proxy: an
+  opening gap of at least 1.5 ATR in the last 5 sessions) and for low volume ratio; near zero for month-end-free
+  bursts; none of these splits is a promotion test.
+- **Decision rule.** Promote the cell only if the headline net daily t reaches the hurdle in **both** train and test.
+  If it fails in both periods the verdict is retired (option b, below).
+- **Expected size (inference):** tens of bps, below the replay's 75-132 bps minimum detectable effect. A failure is
+  the expected outcome, and a pass would need explaining before anyone believes it.
+
+### S-E: entry mechanics of a caller's order rule (proxy population)
+The service's caller may enter with a limit order a small fixed cap *above* the decision close, cancelled if unfilled
+(the "status quo" rule, with cap `c` supplied by the caller). This study asks whether a limit at or *below* the close
+does better. The caller's own details live with the caller; only the generic design is registered here.
+- **Population caveat, stated up front.** A caller's real entries are selected by its own research, which this
+  service cannot reconstruct historically. The population is therefore *all* point-in-time S&P 500 decisions.
+  Research-driven entries are often news-driven, which is where the papers say limits do worst (Handa & Schwartz,
+  Gutierrez & Kelley), so results are suggestive only; the news proxy split is the only handle on that.
+- **Arms.** A (status quo): buy limit at close x (1 + c), one session, skip on non-fill (money stays in SPY). B: limit
+  at the close, one session, skip. C: limit at close - k x ATR, k in {0.25, 0.5, 1}, resting N in {1, 3, 5}
+  sessions, with chase and skip variants (18 arms). D: market at the next open (the reference every edge is
+  measured against). SPY while waiting. The replay takes `c` from the `--cap-bps` CLI parameter, so no caller
+  value is stored in this repository.
+- **Headline.** `B - A` at 60 sessions, daily calendar-time series, Newey-West t, **and** t at least the hurdle in
+  train and test. Every other arm, horizon (3, 20, 250) and split is descriptive.
+- **Predictions (competing, from the papers).** Nagel: `B - A` and `C - A` are positive only in the top VIX tercile
+  (terciles from train-period decision dates). Handa & Schwartz and Gutierrez & Kelley: `C - A` is negative where the
+  news proxy is true. Medhat & Schmeling: high volume ratio names continue, so skipping them costs.
+- **Measures (Handa & Schwartz Tables 1-6 analogues).** Fill rate; filled minus buy-now; unfilled minus buy-now;
+  unconditional difference.
+- **Decision rule.** Keep the status quo unless `B - A` (or the best pre-named arm in the top VIX tercile) clears the
+  hurdle in train and test. Changing any caller's entry rule is that caller's decision.
+
+### Option (b): retirement
+If S-C's headline fails in both periods, retire the verdict (set `ENTRY_PREMIUM_DISABLED=1`, stop developing the
+score). The service and the descriptive context fields stay, as a record of how stretched S&P 500 names behave.
+

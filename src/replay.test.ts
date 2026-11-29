@@ -287,7 +287,9 @@ describe("summary blocks for E1-E3, E5, E6, E8", () => {
     expect(weeks.w1.n + weeks.w2.n + weeks.w3_4.n + weeks.unfilled.n).toBe(p.n);
     expect(Object.values(p.sessions_to_fill_hist).reduce((a, b) => a + b, 0)).toBe(p.n - weeks.unfilled.n);
     expect(s.headline.premium_minus_fair_bps[60]).toBe((p.excess_by_horizon[60].mean_bps ?? 0) - (s.by_verdict.FAIR.excess_by_horizon[60].mean_bps ?? 0));
-    expect(s.promotion.p_hurdle).toBeCloseTo(0.0027, 4);
+    expect(s.promotion.t_hurdle).toBeGreaterThanOrEqual(3);
+    expect(s.promotion.p_hurdle).toBeLessThanOrEqual(0.0027); // a larger hurdle can only mean a smaller p
+    expect(s.promotion.variants_tried).toBeGreaterThanOrEqual(53);
     expect(s.promotion.premium_daily_dsr).not.toBeNull();
     expect(s.promotion.passes).toBe(false);
   });

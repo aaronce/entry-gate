@@ -5,7 +5,12 @@ export interface Variant {
   id: string;
   date: string;
   note: string;
+  /** How many arms and registered splits this entry stands for (default 1); the hurdle counts them all. */
+  arms?: number;
 }
+
+/** Total registered arms and splits: what the multiple-testing hurdle is computed over. */
+export const totalArms = (vs: readonly Variant[] = VARIANTS_TRIED) => vs.reduce((a, v) => a + (v.arms ?? 1), 0);
 
 export const VARIANTS_TRIED: readonly Variant[] = [
   { id: "v0-uncalibrated", date: "2026-11-27", note: "five ramps, weights 0.30/0.20/0.20/0.15/0.15, cut-offs 35/60, touch fills" },
@@ -13,6 +18,10 @@ export const VARIANTS_TRIED: readonly Variant[] = [
   { id: "v1-wait-5-10", date: "2026-11-29", note: "evaluation only: wait-length sensitivity at 5 and 10 sessions beside the 20-session default (full-text review: reversal lasts ~1-2 weeks)" },
   { id: "v1-p5-cell", date: "2026-11-29", note: "P5 conditional cell: top-decile run5_atr AND top-tercile VIX AND no news in 5 sessions AND sector-relative 5-day return > 0" },
   { id: "v1-placebo-did", date: "2026-11-29", note: "P6 placebo control: PREMIUM wait edge minus the same wait on FAIR decisions at matched ATR depth; motivated by run #3's test-period SPY drag" },
+  { id: "s-a-context", date: "2026-11-29", note: "S-A: descriptive context fields (mad, ret21, ret_2_6m, dist_high_252, burst_net_atr, month_end, dollar volume); no hypothesis", arms: 0 },
+  { id: "s-d-diagnostics", date: "2026-11-29", note: "S-D: placebo decomposition (3 parts), Fama-MacBeth (2 models), horizon split (3 horizons) and a 3x3 double sort", arms: 8 },
+  { id: "s-c-delay", date: "2026-11-29", note: "S-C: option (c). Delays d1/d3/d5/d10 vs d0 on the top sector-net-burst decile with placebo deciles 2-9; headline d5-d0; plus 8 descriptive splits", arms: 12 },
+  { id: "s-e-entry", date: "2026-11-29", note: "S-E: entry mechanics of a caller's order rule on a proxy population. Arms A, B, C (3 depths x 3 windows x chase/skip = 18), D; headline B-A at 60 sessions; plus VIX-tercile and news-proxy splits", arms: 28 },
 ];
 
 /** Untouched test period: replays report it separately; nothing may be tuned on it (design.md §7). */
@@ -41,7 +50,7 @@ export function normInv(p: number): number {
  * The t-stat a promotion needs: at least 3 (Harvey, Liu & Zhu 2016), raised to the Bonferroni two-sided 5% bound when
  * enough variants have been tried to exceed it.
  */
-export function tHurdle(variantsTried = VARIANTS_TRIED.length): number {
+export function tHurdle(variantsTried = totalArms()): number {
   const bonf = normInv(1 - 0.025 / Math.max(1, variantsTried));
   return Math.round(Math.max(3, bonf) * 100) / 100;
 }

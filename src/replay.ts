@@ -23,7 +23,7 @@ import {
   computeAnchors, evaluateWithAnchors, rawComponents, MIN_BARS, DEFAULT_PARAMS,
   type ComponentKey, type Params, type Verdict,
 } from "./premium.ts";
-import { tHurdle, VARIANTS_TRIED } from "./variants.ts";
+import { tHurdle, totalArms } from "./variants.ts";
 import { dailySeries, dailyStat, hurdleP, tRequired, type DailyPath, type DailyStat } from "./calendar.ts";
 
 export const HORIZONS = [5, 20, 60, 120, 250] as const;
@@ -837,7 +837,7 @@ export function summarise(outcomes: DecisionOutcome[], opts: ReplayOptions = DEF
       t_hurdle: hurdle,
       p_hurdle: Number(hurdleP(hurdle).toPrecision(3)),
       t_required_blocks: tReqBlocks,
-      variants_tried: VARIANTS_TRIED.length,
+      variants_tried: totalArms(),
       premium_edge_chase_t: premT,
       premium_edge_chase_n_blocks: nb,
       premium_daily_t_nw: daily?.t_nw ?? null,

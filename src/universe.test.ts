@@ -1,5 +1,5 @@
 import { isMemberOn, parseMembershipCsv, parseSectorMap, tickersInWindow } from "./universe.ts";
-import { normInv, tHurdle, VARIANTS_TRIED } from "./variants.ts";
+import { normInv, tHurdle, totalArms, VARIANTS_TRIED } from "./variants.ts";
 
 describe("universe", () => {
   const csv = "# provenance\nticker,date_added,date_removed\nAAA,2010-01-04,\nBBB,2015-03-02,2019-06-03\nBBB,2021-01-04,\nBRK-B,2008-02-01,\n";
@@ -38,9 +38,11 @@ describe("variants", () => {
     expect(normInv(0.001)).toBeCloseTo(-3.090232, 5);
   });
 
-  it("the hurdle is at least 3 and rises with the number of variants", () => {
-    expect(tHurdle(VARIANTS_TRIED.length)).toBe(3);
+  it("the hurdle is at least 3 and rises with the number of registered arms", () => {
+    expect(tHurdle(5)).toBe(3);
     expect(tHurdle(1000)).toBeGreaterThan(3.9);
+    expect(totalArms()).toBeGreaterThanOrEqual(53);
+    expect(tHurdle()).toBeGreaterThan(3.2);
   });
 
   it("the registry includes the live params version", async () => {
