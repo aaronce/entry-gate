@@ -24,7 +24,7 @@ import { normaliseTicker, snapshot } from "./service.ts";
 import { isMain } from "./is-main.ts";
 import { parseInclude } from "./extras.ts";
 import { runScan, type BuyInput } from "./scan.ts";
-import { analyzeSignals, sigTicker, SUITE_G, SUITE_H, SUITE_I, SUITE_J, type SigRec } from "./signal-study.ts";
+import { analyzeSignals, sigTicker, SUITE_G, SUITE_H, SUITE_I, SUITE_J, SUITE_K, type SigRec } from "./signal-study.ts";
 import { summariseScan } from "./scan-stats.ts";
 
 function loadEnv() {
@@ -49,7 +49,7 @@ function flags(argv: string[]) {
   return { pos, f };
 }
 
-const USAGE = "Usage: cli.ts snapshot TICKER... [--history] [--as-of YYYY-MM-DD] [--include timeframes,flow,book|all] | record '<json>' | report | scan BUYS.json | signals [TICKER...] [--suite g|h|i|j] [--years N] [--membership CSV] [--sectors JSON] [--test-from DATE] | study [TICKER...] [--years N] [--membership CSV] [--sectors JSON] [--test-from DATE] [--cap-bps N] | replay [TICKER...] [--years N] [--every N] [--membership CSV] [--sectors JSON] [--test-from DATE] [--fill-through-bps N] [--no-vix]";
+const USAGE = "Usage: cli.ts snapshot TICKER... [--history] [--as-of YYYY-MM-DD] [--include timeframes,flow,book|all] | record '<json>' | report | scan BUYS.json | signals [TICKER...] [--suite g|h|i|j|k] [--years N] [--membership CSV] [--sectors JSON] [--test-from DATE] | study [TICKER...] [--years N] [--membership CSV] [--sectors JSON] [--test-from DATE] [--cap-bps N] | replay [TICKER...] [--years N] [--every N] [--membership CSV] [--sectors JSON] [--test-from DATE] [--fill-through-bps N] [--no-vix]";
 
 export async function main(argv = process.argv.slice(2)) {
   loadEnv();
@@ -160,8 +160,8 @@ export async function main(argv = process.argv.slice(2)) {
   if (sub === "signals") {
     // Registered studies S-G and S-H (design.md §9): signals on the point-in-time universe (--suite g, the default, or h).
     const { pos, f } = flags(rest);
-    if (f.suite !== undefined && f.suite !== "g" && f.suite !== "h" && f.suite !== "i" && f.suite !== "j") throw new Error("--suite must be g, h, i or j");
-    const suite = f.suite === "h" ? SUITE_H : f.suite === "i" ? SUITE_I : f.suite === "j" ? SUITE_J : SUITE_G;
+    if (f.suite !== undefined && f.suite !== "g" && f.suite !== "h" && f.suite !== "i" && f.suite !== "j" && f.suite !== "k") throw new Error("--suite must be g, h, i, j or k");
+    const suite = f.suite === "h" ? SUITE_H : f.suite === "i" ? SUITE_I : f.suite === "j" ? SUITE_J : f.suite === "k" ? SUITE_K : SUITE_G;
     if (suite.id === "S-J" && typeof f.sectors !== "string") throw new Error("--suite j needs --sectors (sub-industry labels)");
     const held = new Map<string, Bar[]>(); // S-J only: theme baskets need every name's bars before any signal is built
     const years = Number(f.years ?? 9);

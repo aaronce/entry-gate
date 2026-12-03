@@ -531,3 +531,32 @@ score). The service and the descriptive context fields stay, as a record of how 
 - **What a pass would and would not mean.** A pass would be a candidate for a registered study of how a caller could use a
   theme-level state, for example when sizing or timing entries across names in one theme. It would not be evidence about any
   one name's entry price.
+
+### S-K: an earnings-cycle proxy (written 2026-12-04, before it was run)
+- **Why.** The literature read for S-H to S-J also covers the earnings cycle: stocks with a strong run into an announcement
+  tend to give some back after it (Linnainmaa and Zhang; extrapolative-beliefs evidence), and an earnings-day move that
+  outruns the fundamental surprise partly reverses over months (Ben-Rephael, Hitzemann and Xiao). The surprise itself needs
+  analyst estimates this service does not have, and there is no earnings calendar either, so this registers only the
+  price-and-volume part, with an inferred event day.
+- **Question, data, sample, outcomes, statistic, decision rule.** Exactly S-G's, unchanged.
+- **Event proxy (`lastEvent` in `src/signals.ts`, fixed here).** An *event day* is a session whose opening gap from the
+  prior close is at least 1 ATR (the prior day's ATR14) and whose volume is at least 2.5 times the mean of the prior 60
+  sessions. The event used on decision day t is the most recent one in the 120 sessions up to and including t; none gives NaN
+  for every S-K signal. **Known limits, stated in advance:** it misses announcements that move the price little, flags some
+  non-earnings news, and an event older than 120 sessions is not seen, so the signals describe names with a recent big
+  gap-and-volume event, not every name.
+- **Signals (5, `signalsAtK`, fixed here).**
+  - `sess_since_event`: sessions from the event day to t.
+  - `event_gap_atr`: the event's opening gap in ATRs (signed).
+  - `ret_since_event`: log return from the event day's close to t's close.
+  - `runup_pre_window`: the 30-session log return to t, defined only when at least 50 sessions have passed since the event
+    (the window in which the next announcement is expected; NaN otherwise).
+  - `event_vol_ratio`: the event day's volume over its prior 60-session mean.
+- **Predictions (from the papers; the test is two-sided).** `runup_pre_window` negative (a run into the expected announcement
+  gives back); `event_gap_atr` and `ret_since_event` positive (drift continues after a move backed by news; the reversal in
+  the paper applies only to the part of a move that outruns the surprise, which this proxy cannot isolate, so this is the
+  weak prediction). `sess_since_event` and `event_vol_ratio` have no stated sign.
+- **Counting.** 5 signals by 3 outcomes = 15 new arms in `VARIANTS_TRIED` (hurdle 3.67 over all registered arms). The
+  gate-score baseline is not counted again. Romano-Wolf and CSCV are over this suite's six rows only. Because each signal
+  exists only for names with a recent event, the cross-section on a date is smaller than in the other studies; a date with
+  fewer than 50 names is skipped, as in S-G, and the digest reports the date counts.

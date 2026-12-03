@@ -265,3 +265,38 @@ export function signalsAtJ(s: SeriesPack, t: number): Record<SignalNameJ, number
   out.theme_rv_21 = std1(tl.slice(t - 20, t + 1)) * Math.sqrt(252);
   return out;
 }
+
+// Registered study S-K (design.md §9): an earnings-cycle proxy. The service has no earnings calendar, so an "event day" is
+// inferred from price and volume alone: an opening gap of at least one ATR (of the prior day) on a volume at least 2.5 times
+// the prior 60-session mean. It will miss quiet announcements and flag some non-earnings news; that is the proxy's cost.
+export const SIGNAL_NAMES_K = ["sess_since_event", "event_gap_atr", "ret_since_event", "runup_pre_window", "event_vol_ratio"] as const;
+export type SignalNameK = (typeof SIGNAL_NAMES_K)[number];
+export const EVENT_LOOKBACK = 120, EVENT_GAP_ATR = 1, EVENT_VOL_X = 2.5, PRE_WINDOW_SESSIONS = 50;
+
+/** Index of the most recent event day in [t-EVENT_LOOKBACK, t], with its volume ratio, or null. Uses bars up to t only. */
+export function lastEvent(s: SeriesPack, t: number): { k: number; volRatio: number } | null {
+  const b = s.bars;
+  for (let k = t; k >= t - EVENT_LOOKBACK; k--) {
+    const a = s.atr14[k - 1];
+    if (!(a > 0) || Math.abs(b[k].o - b[k - 1].c) < EVENT_GAP_ATR * a) continue;
+    const base = mean(b.slice(k - 60, k).map((x) => x.v));
+    if (base > 0 && b[k].v / base >= EVENT_VOL_X) return { k, volRatio: b[k].v / base };
+  }
+  return null;
+}
+
+export function signalsAtK(s: SeriesPack, t: number): Record<SignalNameK, number> {
+  const out = {} as Record<SignalNameK, number>;
+  const ev = lastEvent(s, t), b = s.bars;
+  if (!ev) {
+    for (const n of SIGNAL_NAMES_K) out[n] = NaN;
+    return out;
+  }
+  const since = t - ev.k;
+  out.sess_since_event = since;
+  out.event_gap_atr = (b[ev.k].o - b[ev.k - 1].c) / s.atr14[ev.k - 1];
+  out.ret_since_event = Math.log(b[t].c / b[ev.k].c);
+  out.runup_pre_window = since >= PRE_WINDOW_SESSIONS ? Math.log(b[t].c / b[t - 30].c) : NaN;
+  out.event_vol_ratio = ev.volRatio;
+  return out;
+}

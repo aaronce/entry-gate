@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { cscvPbo, nwT, romanoWolf, sigTicker, tripleBarrier, analyzeSignals, SIGNALS, SIGNALS_H, SUITE_H, type SigRec } from "./signal-study.ts";
-import { SIGNAL_NAMES, SIGNAL_NAMES_H, SIGNAL_NAMES_I, bsadf, packSeries, signalsAt, signalsAtH, signalsAtI } from "./signals.ts";
+import { SIGNAL_NAMES, SIGNAL_NAMES_H, SIGNAL_NAMES_I, SIGNAL_NAMES_K, bsadf, lastEvent, packSeries, signalsAt, signalsAtH, signalsAtI, signalsAtK } from "./signals.ts";
 import { spyIndexOf } from "./contiguity.ts";
 import { barsFromCloses, rng, walk } from "./test-helpers.ts";
 import { day } from "./indicators.ts";
@@ -176,5 +176,33 @@ describe("S-I market-state, co-movement and explosive-price signals", () => {
     const alt = stock.map((b, i) => (i > t ? { ...b, c: b.c * 3, h: b.h * 3, l: b.l * 0.2, o: b.o * 2 } : b));
     const b = signalsAtI(packSeries(alt, spyB.map((x, i) => (i > t ? x.c * 2 : x.c)), secB.map((x, i) => (i > t ? x.c * 2 : x.c))), t);
     for (const n of SIGNAL_NAMES_I) if (Number.isFinite(a[n])) expect(b[n]).toBeCloseTo(a[n], 9);
+  });
+});
+
+describe("S-K earnings-cycle proxy", () => {
+  const base = barsFromCloses(walk(400, 41, 100, 0, 0.008), "2024-01-02");
+  const withEvent = (k: number, gap: number, volx: number) => base.map((b, i) => (i < k ? b : i === k ? { ...b, o: base[k - 1].c * (1 + gap), c: base[k - 1].c * (1 + gap), h: base[k - 1].c * (1 + gap) * 1.01, l: base[k - 1].c * (1 + gap) * 0.99, v: b.v * volx } : { ...b, o: b.o * (1 + gap), c: b.c * (1 + gap), h: b.h * (1 + gap), l: b.l * (1 + gap) }));
+  const pk = (b: typeof base) => packSeries(b, b.map((x) => x.c), null);
+  it("finds a gap-and-volume day, reports sessions since, and its gap in ATRs", () => {
+    const s = pk(withEvent(300, 0.08, 5)), ev = lastEvent(s, 330);
+    expect(ev?.k).toBe(300);
+    const k = signalsAtK(s, 330);
+    expect(k.sess_since_event).toBe(30);
+    expect(k.event_gap_atr).toBeGreaterThan(2);
+    expect(k.event_vol_ratio).toBeGreaterThan(3);
+    expect(Number.isNaN(k.runup_pre_window)).toBe(true); // fewer than 50 sessions since
+    expect(Number.isFinite(signalsAtK(s, 360).runup_pre_window)).toBe(true);
+  });
+  it("needs both the gap and the volume, and ignores events older than the lookback", () => {
+    expect(lastEvent(pk(withEvent(300, 0.08, 1)), 330)).toBeNull();
+    expect(lastEvent(pk(withEvent(300, 0.001, 6)), 330)).toBeNull();
+    expect(lastEvent(pk(withEvent(200, 0.08, 5)), 390)).toBeNull();
+    expect(Object.values(signalsAtK(pk(withEvent(200, 0.08, 5)), 390)).every(Number.isNaN)).toBe(true);
+  });
+  it("never changes when later bars are altered (no look-ahead)", () => {
+    const e = withEvent(300, 0.08, 5), t = 330;
+    const a = signalsAtK(pk(e), t);
+    const b = signalsAtK(pk(e.map((x, i) => (i > t ? { ...x, c: x.c * 3, h: x.h * 3, l: x.l * 0.2, o: x.o * 2, v: x.v * 9 } : x))), t);
+    for (const n of SIGNAL_NAMES_K) if (Number.isFinite(a[n])) expect(b[n]).toBeCloseTo(a[n], 9);
   });
 });
