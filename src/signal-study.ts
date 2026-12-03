@@ -3,7 +3,7 @@
 import { day, type Bar } from "./indicators.ts";
 import { contiguous, LOOKBACK_CHECK } from "./contiguity.ts";
 import { computeAnchors, evaluateWithAnchors, DEFAULT_PARAMS } from "./premium.ts";
-import { packSeries, signalsAt, SIGNAL_NAMES, SIGNAL_WARMUP } from "./signals.ts";
+import { packSeries, signalsAt, signalsAtH, SIGNAL_NAMES, SIGNAL_NAMES_H, SIGNAL_WARMUP, type SeriesPack } from "./signals.ts";
 import { spearman } from "./scan-stats.ts";
 import { TEST_FROM, tHurdle } from "./variants.ts";
 
@@ -11,7 +11,13 @@ export const SIG_H = 60;
 export const TB_H = 20;
 export const TB_ATR = 2;
 export const SIGNALS = [...SIGNAL_NAMES, "gate_score"] as const;
-export type SigName = (typeof SIGNALS)[number];
+export type SigName = string;
+export const SIGNALS_H = [...SIGNAL_NAMES_H, "gate_score"] as const;
+
+/** A registered signal suite: which numbers a decision record carries. `gate_score` (the baseline) is always the last name. */
+export interface Suite { id: "S-G" | "S-H"; names: readonly string[]; at: (s: SeriesPack, t: number) => Record<string, number> }
+export const SUITE_G: Suite = { id: "S-G", names: SIGNALS, at: signalsAt };
+export const SUITE_H: Suite = { id: "S-H", names: SIGNALS_H, at: signalsAtH };
 export const OUTCOMES = ["ex20", "ex60", "tb20"] as const;
 export type OutcomeName = (typeof OUTCOMES)[number];
 
@@ -45,7 +51,7 @@ export interface SigInputs {
   spyIndex: Map<string, number>;
 }
 
-export function sigTicker(ticker: string, bars: Bar[], inp: SigInputs): { recs: SigRec[]; dropped_gap: number } {
+export function sigTicker(ticker: string, bars: Bar[], inp: SigInputs, suite: Suite = SUITE_G): { recs: SigRec[]; dropped_gap: number } {
   const dates = bars.map(day);
   const spyC = dates.map((d) => inp.spy.get(d) ?? NaN);
   const secC = inp.sector ? dates.map((d) => inp.sector!.get(d) ?? NaN) : null;
@@ -57,14 +63,14 @@ export function sigTicker(ticker: string, bars: Bar[], inp: SigInputs): { recs: 
     if (!inp.sampleDates.has(date)) continue;
     if (inp.isMember && !inp.isMember(date)) continue;
     if (!contiguous(dates, t - LOOKBACK_CHECK, t, inp.spyIndex) || !contiguous(dates, t, t + SIG_H, inp.spyIndex)) { dropped_gap++; continue; }
-    const sg = signalsAt(pack, t);
+    const sg = suite.at(pack, t);
     const a = computeAnchors(bars.slice(0, t));
     const gate = evaluateWithAnchors(a, bars[t].c, DEFAULT_PARAMS).score;
     const entry = bars[t + 1].o, s0 = spyC[t];
     const ex = (h: number) => bars[t + h].c / entry - 1 - (spyC[t + h] / s0 - 1);
-    const sig = new Float32Array(SIGNALS.length);
-    SIGNAL_NAMES.forEach((n, i) => { sig[i] = sg[n]; });
-    sig[SIGNALS.length - 1] = gate;
+    const sig = new Float32Array(suite.names.length);
+    suite.names.slice(0, -1).forEach((n, i) => { sig[i] = sg[n]; });
+    sig[suite.names.length - 1] = gate;
     recs.push({ ticker, date, sig, ex20: ex(20), ex60: ex(SIG_H), tb20: tripleBarrier(bars, t, entry, pack.atr14[t]) });
   }
   return { recs, dropped_gap };
@@ -174,21 +180,21 @@ export interface SigRow {
   candidate: boolean;
 }
 
-export function analyzeSignals(all: SigRec[], testFrom = TEST_FROM) {
+export function analyzeSignals(all: SigRec[], testFrom = TEST_FROM, names: readonly string[] = SIGNALS) {
   const hurdle = tHurdle();
   const train = all.filter((r) => r.date < testFrom), test = all.filter((r) => r.date >= testFrom);
   const rows: SigRow[] = [];
   // Align every signal's date grid so the bootstrap and CSCV resample the same dates.
   const series = new Map<string, ReturnType<typeof icSeries>>();
-  SIGNALS.forEach((sn, si) => OUTCOMES.forEach((o) => {
+  names.forEach((sn, si) => OUTCOMES.forEach((o) => {
     series.set(`${sn}|${o}|a`, icSeries(train, si, o));
     series.set(`${sn}|${o}|b`, icSeries(test, si, o));
   }));
   const common = (period: "a" | "b") => {
-    const sets = SIGNALS.map((sn) => new Set(series.get(`${sn}|ex20|${period}`)!.dates));
+    const sets = names.map((sn) => new Set(series.get(`${sn}|ex20|${period}`)!.dates));
     return [...sets[0]].filter((d) => sets.every((x) => x.has(d))).sort();
   };
-  const cols = (period: "a" | "b", dates: string[]) => SIGNALS.map((sn) => {
+  const cols = (period: "a" | "b", dates: string[]) => names.map((sn) => {
     const s = series.get(`${sn}|ex20|${period}`)!;
     const m = new Map(s.dates.map((d, i) => [d, s.ic[i]] as const));
     return dates.map((d) => m.get(d)!);
@@ -197,7 +203,7 @@ export function analyzeSignals(all: SigRec[], testFrom = TEST_FROM) {
   const mTrain = cols("a", dTrain), mTest = cols("b", dTest);
   const rwTrain = dTrain.length >= 10 ? romanoWolf(mTrain) : null;
   const rwTest = dTest.length >= 10 ? romanoWolf(mTest) : null;
-  SIGNALS.forEach((sn, si) => OUTCOMES.forEach((o) => {
+  names.forEach((sn, si) => OUTCOMES.forEach((o) => {
     const tr = statOf(series.get(`${sn}|${o}|a`)!), te = statOf(series.get(`${sn}|${o}|b`)!);
     const row: SigRow = { signal: sn, outcome: o, train: tr, test: te, candidate: false };
     if (o === "ex20") {

@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: replay = the indicator replay; study = the registered studies S-D, S-C, S-E; signals = S-G literature signals (design.md section 9)
+        description: replay = the indicator replay; study = the registered studies S-D, S-C, S-E; signals = S-G literature signals, signals-h = S-H trend and drawdown signals (design.md section 9)
         type: choice
-        options: [replay, study, signals]
+        options: [replay, study, signals, signals-h]
         default: replay
       years:
         description: Years of history (Alpaca bars start in 2016)
@@ -95,6 +95,23 @@ jobs:
             --sectors universe/sp500-members.json \
             --years "$YEARS" > signals.json
 
+      - name: Signals S-H
+        if: inputs.mode == 'signals-h'
+        env:
+          ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+          ALPACA_DATA_FEED: sip
+          NODE_OPTIONS: --max-old-space-size=10240
+          YEARS: ${{ inputs.years }}
+          TICKERS: ${{ inputs.tickers }}
+        run: |
+          set -o pipefail
+          # shellcheck disable=SC2086 # TICKERS is validated above and intentionally word-split
+          node src/cli.ts signals $TICKERS --suite h \
+            --membership universe/sp500_membership.csv \
+            --sectors universe/sp500-members.json \
+            --years "$YEARS" > signals.json
+
       - name: Replay
         if: inputs.mode == 'replay'
         env:
@@ -118,7 +135,7 @@ jobs:
       - name: Summary
         if: always()
         run: |
-          if [ "${{ inputs.mode }}" = "signals" ]; then
+          if [ "${{ inputs.mode }}" = "signals" ] || [ "${{ inputs.mode }}" = "signals-h" ]; then
             if [ -s signals.json ]; then node src/signal-report.ts signals.json | tee -a "$GITHUB_STEP_SUMMARY"; else echo "No signals output." >> "$GITHUB_STEP_SUMMARY"; fi
           elif [ "${{ inputs.mode }}" = "study" ]; then
             if [ -s study.json ]; then node src/study-report.ts study.json >> "$GITHUB_STEP_SUMMARY"; else echo "No study output." >> "$GITHUB_STEP_SUMMARY"; fi

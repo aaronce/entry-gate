@@ -1,10 +1,10 @@
-// Markdown digest of a `signals` run (S-G). Usage: node src/signal-report.ts signals.json
+// Markdown digest of a `signals` run (S-G or S-H). Usage: node src/signal-report.ts signals.json
 import * as fs from "node:fs";
 import { isMain } from "./is-main.ts";
 
 export function signalDigest(j: any): string {
   const L: string[] = [];
-  L.push(`## S-G literature signals (${j.params_version}), window ${j.window?.join(" to ")}`);
+  L.push(`## ${j.study ?? "S-G"} signals (${j.params_version}), window ${j.window?.join(" to ")}`);
   if (j.notes?.length) L.push("", ...j.notes.map((n: string) => `> ${n}`));
   const cov = j.coverage ?? {};
   L.push("", `Coverage: ${cov.studied}/${cov.requested} tickers, ${j.train_decisions} train and ${j.test_decisions} test decisions, ${cov.dropped_gap} dropped by the contiguity rule. Hurdle |t| >= ${j.hurdle}. Test from ${j.test_from}.`);

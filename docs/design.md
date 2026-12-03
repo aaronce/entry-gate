@@ -433,3 +433,34 @@ score). The service and the descriptive context fields stay, as a record of how 
   data this service does not have. A gradient-boosted joint model and regime models (HMM, change-point) need a modelling
   stack this repo does not carry; they are left for a later registered study.
 
+### S-H: trend-state and drawdown signals (written 2026-12-04, before it was run)
+- **Why.** A full read of the nine papers behind the next round of ideas (moving-average distance, drawdown and dip
+  evidence, momentum-crash states, reversal, earnings-cycle effects) gave no ready signal for "this was a bad price", but
+  two price-only families are cheap to test on the S-G machinery. Moving-average distance (Avramov, Kaplanski and
+  Subrahmanyam) predicts *higher* returns for names far above their long average and the lowest for names far below it,
+  which runs against reading distance above a short average as heat. The dip literature (Estrada; AQR "Hold the Dip")
+  finds no reliable edge from buying drawdowns and frames dips as sitting against short-horizon trend.
+- **Question.** Does any of four trend-state or drawdown signals predict the next 20 sessions' excess return on S&P 500
+  names, in the training period and in the untouched test period? Same data, sample dates, contiguity rule, entry,
+  outcomes, statistic and decision rule as S-G (all of that section applies unchanged).
+- **Signals (4, definitions in `src/signals.ts` `signalsAtH`, fixed here).**
+  - `mad_21_200`: mean close over the last 21 sessions over mean close over the last 200.
+  - `pb_in_uptrend`: minus the 21-session log return, defined only where `mad_21_200` > 1 (NaN elsewhere, so the
+    cross-section on a date is the names in an uptrend). A larger value is a deeper pullback inside an uptrend.
+  - `dd_vn`: log of the close over the 252-session high, divided by the 63-session standard deviation of daily log returns
+    times the square root of 21. A more negative value is a deeper drawdown in volatility units.
+  - `dd_vn_negtrend`: `dd_vn`, defined only where the 252-session log return is negative (NaN elsewhere).
+- **Predictions (stated before the run, from the papers; the test is two-sided).** All four ICs positive: a name above its
+  long average does better (continuation), a deeper pullback inside an uptrend does better, and a deeper drawdown, most of
+  all inside a negative trend, does worse. A signal that clears the rule with the opposite sign is reported with its sign
+  as a hypothesis, not as support for the prediction.
+- **Counting.** 4 signals by 3 outcomes = 12 new arms, registered in `VARIANTS_TRIED` (hurdle 3.58 over all registered
+  arms). The gate score is re-run in the same suite as a baseline row and is not counted again. The Romano-Wolf stepdown
+  and the CSCV overfitting probability are computed over this suite's five rows only, so they are weaker than S-G's and the
+  registry hurdle carries the multiplicity across studies. The decision rule is S-G's: hurdle in train and test with one
+  sign, Romano-Wolf adjusted p below 0.05 in test.
+- **Overlap with S-G, stated honestly.** `hi52_near`, `mom_12_1`, `tsmom_vs` and the 21-day return components already
+  cover parts of this ground and showed no detectable effect. These rows add the 200-day average, the state-conditioned
+  cross-sections and the volatility-normalised depth, so a null here would be no surprise.
+- **Not tested here.** The remaining hypotheses from the reading (market panic state, theme co-movement, earnings-cycle
+  proxies, extreme one-week runs, explosive-price detection) each need their own registration; none is in this study.

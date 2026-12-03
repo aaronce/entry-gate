@@ -26,6 +26,7 @@ export const VARIANTS_TRIED: readonly Variant[] = [
   { id: "extras-descriptive", date: "2026-11-29", note: "opt-in descriptive extras (multi-timeframe EMA/SMA/RSI, volume pressure and profile, top of book); never scored, no hypothesis", arms: 0 },
   { id: "s-f-loser-scan", date: "2026-12-03", note: "S-F: exploratory scan of ~30 indicators the gate does not use, against a caller's losing entries (loss vs a fixed bearish rule, Fisher + Spearman, Bonferroni bar). Hypothesis generation only; nothing is tuned and nothing feeds the score", arms: 0 },
   { id: "s-g-signals", date: "2026-12-03", note: "S-G: 26 literature signals plus the gate score baseline, each against 3 outcomes (20-session excess, 60-session excess, triple-barrier label); Romano-Wolf and CSCV reported on top", arms: 81 },
+  { id: "s-h-trend-drawdown", date: "2026-12-04", note: "S-H: 4 trend-state and drawdown signals (MA21/MA200, pullback inside an uptrend, volatility-normalised drawdown from the 252-day high, the same inside a negative 12-month trend), each against the same 3 outcomes; the gate score is re-run as a baseline row and not counted again", arms: 12 },
 ];
 
 /** Untouched test period: replays report it separately; nothing may be tuned on it (design.md §7). */

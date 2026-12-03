@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { cscvPbo, nwT, romanoWolf, sigTicker, tripleBarrier, analyzeSignals, SIGNALS, type SigRec } from "./signal-study.ts";
-import { SIGNAL_NAMES, packSeries, signalsAt } from "./signals.ts";
+import { cscvPbo, nwT, romanoWolf, sigTicker, tripleBarrier, analyzeSignals, SIGNALS, SIGNALS_H, SUITE_H, type SigRec } from "./signal-study.ts";
+import { SIGNAL_NAMES, SIGNAL_NAMES_H, packSeries, signalsAt, signalsAtH } from "./signals.ts";
 import { spyIndexOf } from "./contiguity.ts";
 import { barsFromCloses, rng, walk } from "./test-helpers.ts";
 import { day } from "./indicators.ts";
@@ -86,5 +86,51 @@ describe("sigTicker and analysis", () => {
     const res = analyzeSignals(recs, "2025-06-01");
     expect(res.candidates).toEqual([]);
     expect(res.rows.length).toBe(SIGNALS.length * 3);
+  });
+});
+
+describe("S-H trend and drawdown signals", () => {
+  const flat = (n: number, f: (i: number) => number) => barsFromCloses(Array.from({ length: n }, (_, i) => f(i)), "2024-01-02");
+  const pk = (b: typeof stock) => packSeries(b, b.map((x) => x.c), null);
+  it("a steady uptrend has MA21/MA200 above one and no drawdown", () => {
+    const s = signalsAtH(pk(flat(400, (i) => 100 * 1.001 ** i)), 399);
+    expect(s.mad_21_200).toBeGreaterThan(1);
+    expect(s.dd_vn).toBeLessThanOrEqual(0);
+    expect(s.dd_vn_negtrend).toBeNaN(); // 12-month trend is positive, so outside the negative-trend state
+  });
+  it("a pullback inside an uptrend is the negative of the 21-day return, and only inside the uptrend", () => {
+    const up = flat(400, (i) => (i < 380 ? 100 * 1.002 ** i : 100 * 1.002 ** 379 * 0.99 ** (i - 379)));
+    const a = signalsAtH(pk(up), 399);
+    expect(a.mad_21_200).toBeGreaterThan(1);
+    expect(a.pb_in_uptrend).toBeGreaterThan(0);
+    const down = flat(400, (i) => 100 * 0.998 ** i);
+    const b = signalsAtH(pk(down), 399);
+    expect(b.mad_21_200).toBeLessThan(1);
+    expect(b.pb_in_uptrend).toBeNaN();
+    expect(b.dd_vn_negtrend).toBe(b.dd_vn);
+    expect(b.dd_vn).toBeLessThan(0);
+  });
+  it("never changes when later bars are altered (no look-ahead)", () => {
+    const t = 400;
+    const a = signalsAtH(packSeries(stock, spyB.map((x) => x.c), null), t);
+    const altered = stock.map((b, i) => (i > t ? { ...b, c: b.c * 3, h: b.h * 3, l: b.l * 0.2, o: b.o * 2 } : b));
+    const b = signalsAtH(packSeries(altered, spyB.map((x) => x.c), null), t);
+    for (const n of SIGNAL_NAMES_H) if (Number.isFinite(a[n])) expect(b[n]).toBeCloseTo(a[n], 9);
+  });
+  it("sigTicker with the S-H suite carries the S-H names plus the gate baseline, and analysis reads them", () => {
+    const spy = closes(spyB);
+    const sampleDates = new Set(spyB.filter((_, i) => i % 5 === 0).map(day));
+    const spyIndex = spyIndexOf(spyB);
+    const recs: SigRec[] = [];
+    const r = rng(11);
+    for (let k = 0; k < 60; k++) {
+      const b = barsFromCloses(walk(N, 200 + k, 100, 0.0003, 0.017), "2024-01-02");
+      recs.push(...sigTicker(`H${k}`, b, { spy, sector: null, sampleDates, spyIndex }, SUITE_H).recs);
+    }
+    expect(recs[0].sig.length).toBe(SIGNALS_H.length);
+    for (const x of recs) { x.ex20 = r() - 0.5; x.ex60 = r() - 0.5; x.tb20 = Math.floor(r() * 3) - 1; }
+    const res = analyzeSignals(recs, "2025-06-01", SUITE_H.names);
+    expect(res.rows.length).toBe(SIGNALS_H.length * 3);
+    expect(res.candidates).toEqual([]);
   });
 });

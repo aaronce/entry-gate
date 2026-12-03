@@ -164,3 +164,23 @@ export function signalsAt(s: SeriesPack, t: number): Record<SignalName, number> 
   out.stock_vs_sector_63 = sec ? c(t) / c(t - 63) - sec[t] / sec[t - 63] : NaN;
   return out;
 }
+
+// Registered study S-H (design.md §9): trend-state and drawdown signals. Same conventions and the same rule as above:
+// DESCRIPTIVE / RESEARCH ONLY, definitions fixed in the pre-registration, none may change after results are seen.
+// A signal that applies only inside a state is NaN outside it, so the cross-section on that date is the names in the state.
+export const SIGNAL_NAMES_H = ["mad_21_200", "pb_in_uptrend", "dd_vn", "dd_vn_negtrend"] as const;
+export type SignalNameH = (typeof SIGNAL_NAMES_H)[number];
+
+export function signalsAtH(s: SeriesPack, t: number): Record<SignalNameH, number> {
+  const b = s.bars;
+  const out = {} as Record<SignalNameH, number>;
+  const mad = mean(b.slice(t - 20, t + 1).map((x) => x.c)) / mean(b.slice(t - 199, t + 1).map((x) => x.c));
+  out.mad_21_200 = mad;
+  const ret21 = sum(s.lr, t - 20, t);
+  out.pb_in_uptrend = mad > 1 ? -ret21 : NaN;
+  const hi252 = Math.max(...b.slice(t - 251, t + 1).map((x) => x.h));
+  const dd = Math.log(b[t].c / hi252) / (std1(s.lr.slice(t - 62, t + 1)) * Math.sqrt(21));
+  out.dd_vn = dd;
+  out.dd_vn_negtrend = sum(s.lr, t - 251, t) < 0 ? dd : NaN;
+  return out;
+}

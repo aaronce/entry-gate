@@ -23,7 +23,7 @@ import { normaliseTicker, snapshot } from "./service.ts";
 import { isMain } from "./is-main.ts";
 import { parseInclude } from "./extras.ts";
 import { runScan, type BuyInput } from "./scan.ts";
-import { analyzeSignals, sigTicker, type SigRec } from "./signal-study.ts";
+import { analyzeSignals, sigTicker, SUITE_G, SUITE_H, type SigRec } from "./signal-study.ts";
 import { summariseScan } from "./scan-stats.ts";
 
 function loadEnv() {
@@ -48,7 +48,7 @@ function flags(argv: string[]) {
   return { pos, f };
 }
 
-const USAGE = "Usage: cli.ts snapshot TICKER... [--history] [--as-of YYYY-MM-DD] [--include timeframes,flow,book|all] | record '<json>' | report | scan BUYS.json | signals [TICKER...] [--years N] [--membership CSV] [--sectors JSON] [--test-from DATE] | study [TICKER...] [--years N] [--membership CSV] [--sectors JSON] [--test-from DATE] [--cap-bps N] | replay [TICKER...] [--years N] [--every N] [--membership CSV] [--sectors JSON] [--test-from DATE] [--fill-through-bps N] [--no-vix]";
+const USAGE = "Usage: cli.ts snapshot TICKER... [--history] [--as-of YYYY-MM-DD] [--include timeframes,flow,book|all] | record '<json>' | report | scan BUYS.json | signals [TICKER...] [--suite g|h] [--years N] [--membership CSV] [--sectors JSON] [--test-from DATE] | study [TICKER...] [--years N] [--membership CSV] [--sectors JSON] [--test-from DATE] [--cap-bps N] | replay [TICKER...] [--years N] [--every N] [--membership CSV] [--sectors JSON] [--test-from DATE] [--fill-through-bps N] [--no-vix]";
 
 export async function main(argv = process.argv.slice(2)) {
   loadEnv();
@@ -157,8 +157,10 @@ export async function main(argv = process.argv.slice(2)) {
     return print({ params_version: PARAMS_VERSION, buys: buys.length, scanned: scans.length, skipped, forward_20: summariseScan(scans, "fwd"), to_date: summariseScan(scans, "now") });
   }
   if (sub === "signals") {
-    // Registered study S-G (design.md §9): literature signals on the point-in-time universe.
+    // Registered studies S-G and S-H (design.md §9): signals on the point-in-time universe (--suite g, the default, or h).
     const { pos, f } = flags(rest);
+    if (f.suite !== undefined && f.suite !== "g" && f.suite !== "h") throw new Error("--suite must be g or h");
+    const suite = f.suite === "h" ? SUITE_H : SUITE_G;
     const years = Number(f.years ?? 9);
     const testFrom = typeof f["test-from"] === "string" ? f["test-from"] : TEST_FROM;
     const sessions = Math.ceil(years * 252) + 60 + 60 + 300;
@@ -187,7 +189,7 @@ export async function main(argv = process.argv.slice(2)) {
       try { bars = await md.dailyBars(t, sessions); } catch (e: any) { coverage.errors.push(`${t}: ${e?.message ?? e}`); continue; }
       if (bars.length === 0) { coverage.no_bars.push(t); continue; }
       if (bars.length <= 400) { coverage.too_short.push(t); continue; }
-      const { recs, dropped_gap } = sigTicker(t, bars, { spy, sector: await sectorFor(sectorOf.get(t)), spyIndex, sampleDates, isMember: spells ? (d) => isMemberOn(spells, t, d) : undefined });
+      const { recs, dropped_gap } = sigTicker(t, bars, { spy, sector: await sectorFor(sectorOf.get(t)), spyIndex, sampleDates, isMember: spells ? (d) => isMemberOn(spells, t, d) : undefined }, suite);
       if (recs.length) coverage.studied++;
       coverage.dropped_gap += dropped_gap;
       for (const r of recs) all.push(r);
@@ -195,7 +197,7 @@ export async function main(argv = process.argv.slice(2)) {
     console.error(`[signals] ${tickers.length}/${tickers.length} tickers, ${all.length} decisions; analysing`);
     const notes: string[] = [];
     if (coverage.errors.length) notes.push(`INCOMPLETE: ${coverage.errors.length} of ${coverage.requested} tickers failed to fetch after retries; do not interpret this run.`);
-    return print({ params_version: PARAMS_VERSION, window: [windowFrom, windowTo], coverage, notes, ...analyzeSignals(all, testFrom) });
+    return print({ study: suite.id, params_version: PARAMS_VERSION, window: [windowFrom, windowTo], coverage, notes, ...analyzeSignals(all, testFrom, suite.names) });
   }
   if (sub === "study") {
     // Registered studies S-D, S-C, S-E (design.md §9). The status-quo cap defaults to STATUS_QUO_CAP_BPS; --cap-bps or
