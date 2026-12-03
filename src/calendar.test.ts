@@ -1,5 +1,6 @@
 import { dailySeries, dailyStat, deflatedSharpe, hurdleP, normCdf, tQuantile, tRequired } from "./calendar.ts";
 import { rng } from "./test-helpers.ts";
+import { tHurdle } from "./variants.ts";
 
 describe("calendar-time series", () => {
   it("averages overlapping decision paths per calendar day", () => {
@@ -22,7 +23,8 @@ describe("calendar-time series", () => {
     const ar = iid.map((_, i) => iid.slice(Math.max(0, i - 4), i + 1).reduce((a, b) => a + b, 0) / Math.min(5, i + 1));
     const a = dailyStat(ar);
     expect(a.se_nw_bps_day!).toBeGreaterThan(a.se_white_bps_day! * 1.5);
-    expect(a.mde_bps_day).toBeCloseTo(3 * a.se_nw_bps_day!, 0);
+    // The MDE is the promotion hurdle times the SE; the hurdle grows with every registered arm (variants.ts).
+    expect(a.mde_bps_day).toBeCloseTo(tHurdle() * a.se_nw_bps_day!, 0);
   });
 
   it("degenerate inputs", () => {
