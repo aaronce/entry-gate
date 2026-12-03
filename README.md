@@ -38,6 +38,7 @@ Requires Node ≥ 22.18. Node runs the `.ts` files directly, and there are no ru
 | `GET /healthz` | always open |
 | `GET /v1/entry/:ticker` | `?history=1` adds the per-ticker replay; `?as_of=YYYY-MM-DD` judges that close; `?sector_etf=XLK` and `?earnings=YYYY-MM-DD[:bmo\|amc]` fill the shadow-only `context` block; `?include=timeframes,flow,book` (or `all`) adds the opt-in `extras` block |
 | `GET /v1/entry?tickers=A,B,C` | up to 25 per request; `{results, errors}`; `sector_etfs=` and `earnings=` are comma lists aligned with `tickers` |
+| `POST /v1/scan` | research only: body `{"buys":[{"ticker","date"}]}` (up to 200); the registered S-F indicator scan (`docs/design.md` section 9); stateless, nothing is stored |
 | `POST /v1/shadow/score` | body `{"lines":[…]}`: scores a shadow log the caller keeps (same lines `record` writes); stateless |
 
 `/v1/*` requires `Authorization: Bearer <ENTRY_GATE_API_KEY>`. The server fails closed: until the Alpaca keys and

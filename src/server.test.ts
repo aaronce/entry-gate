@@ -154,3 +154,22 @@ describe("include query", () => {
     }
   });
 });
+
+describe("POST /v1/scan", () => {
+  it("scans the posted buys statelessly and rejects a bad body", async () => {
+    const mk = (n: number, start: number, step: number) => barsFromCloses(Array.from({ length: n }, (_, i) => start + i * step + Math.sin(i / 3)), "2025-01-02");
+    const stock = mk(320, 100, 0.4), spy = mk(320, 400, 0.1);
+    const md = new FakeData({ AAA: stock, SPY: spy });
+    const { base, close } = await serve(md);
+    try {
+      const date = stock[290].t.slice(0, 10);
+      const ok: any = await (await fetch(`${base}/v1/scan`, { method: "POST", body: JSON.stringify({ buys: [{ ticker: "aaa", date }] }) })).json();
+      expect(ok.scanned).toBe(1);
+      expect(ok.forward_20.buys).toBe(1);
+      expect((await fetch(`${base}/v1/scan`, { method: "POST", body: JSON.stringify({ buys: [] }) })).status).toBe(400);
+      expect((await fetch(`${base}/v1/scan`)).status).toBe(405);
+    } finally {
+      await close();
+    }
+  });
+});

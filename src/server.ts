@@ -8,6 +8,7 @@
 //                                    are skipped with as_of
 //   GET /v1/entry?tickers=A,B,C      up to MAX_BATCH tickers, same query flags; sector_etfs= and earnings= are
 //                                    comma lists aligned with tickers (blank entries allowed)
+//   POST /v1/scan                    body {"buys":[{"ticker","date"}]}: the S-F indicator scan (scan.ts); stateless
 //   POST /v1/shadow/score            body {"lines":[...]}: score a caller-kept shadow log (stateless; see shadow.ts)
 //
 // Auth: when ENTRY_GATE_API_KEY is set every /v1 route needs "Authorization: Bearer <key>".
@@ -20,6 +21,8 @@ import { parseInclude } from "./extras.ts";
 import { isMain } from "./is-main.ts";
 import { InputError, parseEarnings, snapshot, type Snapshot, type SnapshotOptions } from "./service.ts";
 import { parseScoreLines, reportLines } from "./shadow.ts";
+import { parseBuys, runScan } from "./scan.ts";
+import { summariseScan } from "./scan-stats.ts";
 
 export const MAX_BATCH = 25;
 /** POST body limit for /v1/shadow/score. */
@@ -64,6 +67,15 @@ export function createHandler(rawMd: MarketData, opts: AppOptions = {}): Handler
       if (req.method !== "POST") return send(405, { error: "method not allowed" });
       readJson(req)
         .then((body) => reportLines(md, parseScoreLines(body)))
+        .then((r) => send(200, r), (e) => sendError(send, e));
+      return;
+    }
+    if (url.pathname === "/v1/scan") {
+      // Registered exploratory scan S-F (design.md §9). Stateless: the caller's buys are in the body and never stored.
+      if (req.method !== "POST") return send(405, { error: "method not allowed" });
+      readJson(req)
+        .then((body) => { try { return parseBuys(body); } catch (e) { throw new InputError(String((e as Error).message)); } })
+        .then((buys) => runScan(md, buys).then(({ scans, skipped }) => ({ params_version: PARAMS_VERSION, buys: buys.length, scanned: scans.length, skipped, forward_20: summariseScan(scans, "fwd"), to_date: summariseScan(scans, "now") })))
         .then((r) => send(200, r), (e) => sendError(send, e));
       return;
     }

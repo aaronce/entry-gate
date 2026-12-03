@@ -264,3 +264,36 @@ export function scanBuy(buy: BuyInput, bars: Bar[], spy: Bar[]): BuyScan | null 
     bearish_of: flags.length,
   };
 }
+
+export const MAX_SCAN_BUYS = 200;
+
+/** Fetch the bars and scan every buy. Returns the scans and the buys that could not be scanned. */
+export async function runScan(
+  md: { dailyBars(symbol: string, sessions: number): Promise<Bar[]> },
+  buys: BuyInput[],
+): Promise<{ scans: BuyScan[]; skipped: string[] }> {
+  const spy = await md.dailyBars("SPY", 900);
+  const bars = new Map<string, Bar[]>();
+  const scans: BuyScan[] = [];
+  const skipped: string[] = [];
+  for (const b of buys) {
+    if (!bars.has(b.ticker)) bars.set(b.ticker, await md.dailyBars(b.ticker, 900).catch(() => []));
+    const s = scanBuy(b, bars.get(b.ticker)!, spy);
+    if (s) scans.push(s);
+    else skipped.push(`${b.ticker} ${b.date}`);
+  }
+  return { scans, skipped };
+}
+
+/** Validate a request body of {"buys":[{"ticker","date"}...]}. */
+export function parseBuys(raw: unknown): BuyInput[] {
+  const list = (raw as any)?.buys;
+  if (!Array.isArray(list) || list.length === 0) throw new Error('body must be {"buys":[{"ticker":"NVDA","date":"YYYY-MM-DD"}]}');
+  if (list.length > MAX_SCAN_BUYS) throw new Error(`at most ${MAX_SCAN_BUYS} buys per request`);
+  return list.map((x: any, i: number) => {
+    const ticker = String(x?.ticker ?? "").trim().toUpperCase();
+    if (!/^[A-Z][A-Z0-9.]{0,9}$/.test(ticker)) throw new Error(`buy ${i}: invalid ticker`);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(x?.date ?? ""))) throw new Error(`buy ${i}: date must be YYYY-MM-DD`);
+    return { ticker, date: String(x.date) };
+  });
+}

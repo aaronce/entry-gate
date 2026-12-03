@@ -22,7 +22,7 @@ import { parseRecordInput, record, report } from "./shadow.ts";
 import { normaliseTicker, snapshot } from "./service.ts";
 import { isMain } from "./is-main.ts";
 import { parseInclude } from "./extras.ts";
-import { scanBuy, type BuyInput, type BuyScan } from "./scan.ts";
+import { runScan, type BuyInput } from "./scan.ts";
 import { summariseScan } from "./scan-stats.ts";
 
 function loadEnv() {
@@ -152,15 +152,7 @@ export async function main(argv = process.argv.slice(2)) {
     const { pos } = flags(rest);
     if (!pos[0]) throw new Error(USAGE);
     const buys: BuyInput[] = JSON.parse(fs.readFileSync(pos[0], "utf8"));
-    const spy = await md.dailyBars("SPY", 900);
-    const bars = new Map<string, Bar[]>();
-    const scans: BuyScan[] = [];
-    const skipped: string[] = [];
-    for (const b of buys) {
-      if (!bars.has(b.ticker)) bars.set(b.ticker, await md.dailyBars(b.ticker, 900).catch(() => []));
-      const s = scanBuy(b, bars.get(b.ticker)!, spy);
-      if (s) scans.push(s); else skipped.push(`${b.ticker} ${b.date}`);
-    }
+    const { scans, skipped } = await runScan(md, buys);
     return print({ params_version: PARAMS_VERSION, buys: buys.length, scanned: scans.length, skipped, forward_20: summariseScan(scans, "fwd"), to_date: summariseScan(scans, "now") });
   }
   if (sub === "study") {
