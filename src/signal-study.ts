@@ -3,7 +3,7 @@
 import { day, type Bar } from "./indicators.ts";
 import { contiguous, LOOKBACK_CHECK } from "./contiguity.ts";
 import { computeAnchors, evaluateWithAnchors, DEFAULT_PARAMS } from "./premium.ts";
-import { packSeries, signalsAt, signalsAtH, SIGNAL_NAMES, SIGNAL_NAMES_H, SIGNAL_WARMUP, type SeriesPack } from "./signals.ts";
+import { packSeries, signalsAt, signalsAtH, signalsAtI, SIGNAL_NAMES, SIGNAL_NAMES_H, SIGNAL_NAMES_I, SIGNAL_WARMUP, type SeriesPack } from "./signals.ts";
 import { spearman } from "./scan-stats.ts";
 import { TEST_FROM, tHurdle } from "./variants.ts";
 
@@ -15,8 +15,10 @@ export type SigName = string;
 export const SIGNALS_H = [...SIGNAL_NAMES_H, "gate_score"] as const;
 
 /** A registered signal suite: which numbers a decision record carries. `gate_score` (the baseline) is always the last name. */
-export interface Suite { id: "S-G" | "S-H"; names: readonly string[]; at: (s: SeriesPack, t: number) => Record<string, number> }
+export interface Suite { id: "S-G" | "S-H" | "S-I"; names: readonly string[]; at: (s: SeriesPack, t: number) => Record<string, number> }
 export const SUITE_G: Suite = { id: "S-G", names: SIGNALS, at: signalsAt };
+export const SIGNALS_I = [...SIGNAL_NAMES_I, "gate_score"] as const;
+export const SUITE_I: Suite = { id: "S-I", names: SIGNALS_I, at: signalsAtI };
 export const SUITE_H: Suite = { id: "S-H", names: SIGNALS_H, at: signalsAtH };
 export const OUTCOMES = ["ex20", "ex60", "tb20"] as const;
 export type OutcomeName = (typeof OUTCOMES)[number];

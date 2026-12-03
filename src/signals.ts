@@ -184,3 +184,59 @@ export function signalsAtH(s: SeriesPack, t: number): Record<SignalNameH, number
   out.dd_vn_negtrend = sum(s.lr, t - 251, t) < 0 ? dd : NaN;
   return out;
 }
+
+// Registered study S-I (design.md §9): market-state, sector co-movement and explosive-price signals. Same rules as above.
+export const SIGNAL_NAMES_I = ["panic_beta", "panic_loser", "sector_corr_63", "sector_corr_chg", "sector_rv_21", "ret5_z_own", "bsadf_252"] as const;
+export type SignalNameI = (typeof SIGNAL_NAMES_I)[number];
+
+function corr(x: number[], y: number[], from: number, to: number): number {
+  let sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0, m = 0;
+  for (let k = from; k <= to; k++) {
+    if (!Number.isFinite(x[k]) || !Number.isFinite(y[k])) continue;
+    sx += x[k]; sy += y[k]; sxx += x[k] * x[k]; syy += y[k] * y[k]; sxy += x[k] * y[k]; m++;
+  }
+  if (m < (to - from + 1) * 0.9) return NaN;
+  const vx = sxx / m - (sx / m) ** 2, vy = syy / m - (sy / m) ** 2;
+  return vx > 0 && vy > 0 ? (sxy / m - (sx / m) * (sy / m)) / Math.sqrt(vx * vy) : NaN;
+}
+
+/** Backward-sup Dickey-Fuller t-statistic (Phillips, Shi and Yu BSADF) of log closes: intercept, no lags, window ends at t, starts from t-251 to t-35. */
+export function bsadf(c: number[], t: number): number {
+  const lo = t - 251, minW = 36;
+  const x: number[] = [];
+  for (let k = lo; k <= t; k++) x.push(Math.log(c[k]));
+  const n = x.length, P = (f: (i: number) => number) => { const a = new Array<number>(n + 1).fill(0); for (let i = 1; i < n; i++) a[i + 1] = a[i] + f(i); return a; };
+  const Sy = P((i) => x[i]), Sx = P((i) => x[i - 1]), Sxx = P((i) => x[i - 1] ** 2), Sxy = P((i) => x[i - 1] * x[i]), Syy = P((i) => x[i] ** 2);
+  let best = -Infinity;
+  for (let s = 0; s <= n - minW; s++) {
+    const a = s + 1, b = n; // observations i = a..n-1, so the prefix index runs a..n
+    const m = n - a, sy = Sy[b] - Sy[a], sx = Sx[b] - Sx[a], sxx = Sxx[b] - Sxx[a], sxy = Sxy[b] - Sxy[a], syy = Syy[b] - Syy[a];
+    const vx = sxx - (sx * sx) / m;
+    if (!(vx > 0) || m < 4) continue;
+    const slope = (sxy - (sx * sy) / m) / vx, icpt = (sy - slope * sx) / m;
+    const sse = syy - 2 * icpt * sy - 2 * slope * sxy + m * icpt * icpt + 2 * icpt * slope * sx + slope * slope * sxx;
+    const se = Math.sqrt(Math.max(sse, 1e-18) / (m - 2) / vx);
+    best = Math.max(best, (slope - 1) / se);
+  }
+  return best === -Infinity ? NaN : best;
+}
+
+export function signalsAtI(s: SeriesPack, t: number): Record<SignalNameI, number> {
+  const out = {} as Record<SignalNameI, number>;
+  const bear = Math.log(s.spyC[t] / s.spyC[t - 252]) < 0;
+  out.panic_beta = bear ? beta(s.lr, s.sr, t, 126) : NaN;
+  out.panic_loser = bear ? -sum(s.lr, t - 251, t - 21) : NaN;
+  const sec = s.sectorC;
+  if (sec) {
+    const sl = sec.map((v, k) => (k ? Math.log(v / sec[k - 1]) : NaN));
+    const c63 = corr(s.lr, sl, t - 62, t);
+    out.sector_corr_63 = c63;
+    out.sector_corr_chg = c63 - corr(s.lr, sl, t - 314, t - 63);
+    out.sector_rv_21 = std1(sl.slice(t - 20, t + 1)) * Math.sqrt(252);
+  } else {
+    out.sector_corr_63 = out.sector_corr_chg = out.sector_rv_21 = NaN;
+  }
+  out.ret5_z_own = sum(s.lr, t - 4, t) / (std1(s.lr.slice(t - 251, t + 1)) * Math.sqrt(5));
+  out.bsadf_252 = bsadf(s.bars.map((b) => b.c), t);
+  return out;
+}

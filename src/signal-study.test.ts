@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { cscvPbo, nwT, romanoWolf, sigTicker, tripleBarrier, analyzeSignals, SIGNALS, SIGNALS_H, SUITE_H, type SigRec } from "./signal-study.ts";
-import { SIGNAL_NAMES, SIGNAL_NAMES_H, packSeries, signalsAt, signalsAtH } from "./signals.ts";
+import { SIGNAL_NAMES, SIGNAL_NAMES_H, SIGNAL_NAMES_I, bsadf, packSeries, signalsAt, signalsAtH, signalsAtI } from "./signals.ts";
 import { spyIndexOf } from "./contiguity.ts";
 import { barsFromCloses, rng, walk } from "./test-helpers.ts";
 import { day } from "./indicators.ts";
@@ -132,5 +132,49 @@ describe("S-H trend and drawdown signals", () => {
     const res = analyzeSignals(recs, "2025-06-01", SUITE_H.names);
     expect(res.rows.length).toBe(SIGNALS_H.length * 3);
     expect(res.candidates).toEqual([]);
+  });
+});
+
+describe("S-I market-state, co-movement and explosive-price signals", () => {
+  const secB = barsFromCloses(walk(N, 21, 50, 0.0003, 0.012), "2024-01-02");
+  const pk = (sec: boolean) => packSeries(stock, spyB.map((x) => x.c), sec ? secB.map((x) => x.c) : null);
+  it("bsadf matches a brute-force sup of window regressions", () => {
+    const t = 450, c = stock.map((b) => b.c);
+    const x = c.slice(t - 251, t + 1).map(Math.log);
+    let best = -Infinity;
+    for (let s0 = 0; s0 <= x.length - 36; s0++) {
+      const ys = x.slice(s0 + 1), xs = x.slice(s0, x.length - 1), m = ys.length;
+      const mx = xs.reduce((a, b) => a + b, 0) / m, my = ys.reduce((a, b) => a + b, 0) / m;
+      const vx = xs.reduce((a, b) => a + (b - mx) ** 2, 0);
+      const slope = xs.reduce((a, b, i) => a + (b - mx) * (ys[i] - my), 0) / vx, ic = my - slope * mx;
+      const sse = ys.reduce((a, y, i) => a + (y - ic - slope * xs[i]) ** 2, 0);
+      best = Math.max(best, (slope - 1) / Math.sqrt(sse / (m - 2) / vx));
+    }
+    expect(bsadf(c, t)).toBeCloseTo(best, 6);
+  });
+  it("bsadf is far higher for an explosive run than for a random walk", () => {
+    const rw = walk(300, 5, 100, 0, 0.01);
+    const boom = rw.map((v, i) => (i < 220 ? v : v * 1.03 ** (i - 220)));
+    expect(bsadf(boom, 290)).toBeGreaterThan(bsadf(rw, 290) + 2);
+  });
+  it("state-gated signals are NaN outside their state, finite inside, and sector signals need the sector series", () => {
+    const withSec = signalsAtI(pk(true), 450), noSec = signalsAtI(pk(false), 450);
+    for (const n of ["ret5_z_own", "bsadf_252"] as const) expect(Number.isFinite(withSec[n]), n).toBe(true);
+    for (const n of ["sector_corr_63", "sector_corr_chg", "sector_rv_21"] as const) { expect(Number.isFinite(withSec[n]), n).toBe(true); expect(noSec[n]).toBeNaN(); }
+    expect(withSec.sector_corr_63).toBeGreaterThanOrEqual(-1);
+    expect(withSec.sector_corr_63).toBeLessThanOrEqual(1);
+    const up = barsFromCloses(walk(400, 31, 100, 0.002, 0.01), "2024-01-02");
+    const dn = barsFromCloses(walk(400, 32, 100, -0.002, 0.01), "2024-01-02");
+    expect(Math.log(up[399].c / up[147].c)).toBeGreaterThan(0);
+    expect(Math.log(dn[399].c / dn[147].c)).toBeLessThan(0);
+    expect(signalsAtI(packSeries(stock, up.map((b) => b.c), null), 399).panic_beta).toBeNaN();
+    expect(Number.isFinite(signalsAtI(packSeries(stock, dn.map((b) => b.c), null), 399).panic_beta)).toBe(true);
+  });
+  it("never changes when later bars are altered (no look-ahead)", () => {
+    const t = 450;
+    const a = signalsAtI(pk(true), t);
+    const alt = stock.map((b, i) => (i > t ? { ...b, c: b.c * 3, h: b.h * 3, l: b.l * 0.2, o: b.o * 2 } : b));
+    const b = signalsAtI(packSeries(alt, spyB.map((x, i) => (i > t ? x.c * 2 : x.c)), secB.map((x, i) => (i > t ? x.c * 2 : x.c))), t);
+    for (const n of SIGNAL_NAMES_I) if (Number.isFinite(a[n])) expect(b[n]).toBeCloseTo(a[n], 9);
   });
 });

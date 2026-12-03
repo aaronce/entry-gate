@@ -464,3 +464,36 @@ score). The service and the descriptive context fields stay, as a record of how 
   cross-sections and the volatility-normalised depth, so a null here would be no surprise.
 - **Not tested here.** The remaining hypotheses from the reading (market panic state, theme co-movement, earnings-cycle
   proxies, extreme one-week runs, explosive-price detection) each need their own registration; none is in this study.
+
+### S-I: market-state, sector co-movement and explosive-price signals (written 2026-12-04, before it was run)
+- **Why.** The same reading as S-H: momentum-crash states (Daniel and Moskowitz), crowding and its price-based proxies
+  (Barroso, Edelen and Karehnke: realised volatility and return dispersion predicted crash risk, institutional crowding
+  did not), the short-horizon run-up evidence (Gutierrez and Kelley) and explosive-price detection (Phillips, Shi and Yu).
+  Each is a price-only construction that can be placed in the S-G machinery.
+- **Question, data, sample, outcomes, statistic, decision rule.** Exactly S-G's, unchanged.
+- **Signals (7, definitions in `src/signals.ts` `signalsAtI`, fixed here).**
+  - `panic_beta`: the 126-session beta to SPY, defined only on dates when SPY's 252-session log return is negative (NaN
+    otherwise, so only bear-state dates enter). The paper uses 24 months; 12 is used here because the 24-month lookback
+    would cost two of the nine years of history.
+  - `panic_loser`: minus the 12-1 month log return, defined only on the same bear-state dates. A higher value is a worse
+    prior loser.
+  - `sector_corr_63`: correlation of the name's daily log returns with its sector ETF's over 63 sessions.
+  - `sector_corr_chg`: that correlation minus the same correlation over the 252 sessions ending 63 sessions earlier. A
+    price-only stand-in for rising co-movement with a theme.
+  - `sector_rv_21`: annualised 21-session standard deviation of the sector ETF's daily log returns (the same value for
+    every name in a sector on a date, so it is a cross-sector signal).
+  - `ret5_z_own`: the 5-session log return over the name's own 252-session daily standard deviation times the square root
+    of 5.
+  - `bsadf_252`: the backward-sup Dickey-Fuller t statistic of log closes (intercept, no lags): for end point t, the
+    maximum over start points from t-251 to t-35 of the right-tail t on the autoregressive coefficient minus one. The
+    statistic is used as a continuous signal, so no critical values (which the source paper leaves to simulation) are needed.
+- **Predictions (from the papers; the test is two-sided).** `panic_beta` and `panic_loser` positive (in a bear state the
+  high-beta, prior-loser names rebound); `sector_corr_chg` and `sector_rv_21` negative (rising co-movement and a volatile
+  sector are the risk states); `ret5_z_own` negative (a short-run extreme gives some back); `bsadf_252` negative (an
+  explosive run is the chase). `sector_corr_63` has no stated sign. An opposite-signed pass is a hypothesis, not support.
+- **Counting.** 7 signals by 3 outcomes = 21 new arms in `VARIANTS_TRIED` (hurdle 3.62 over all registered arms). The
+  gate-score baseline is not counted again. Romano-Wolf and CSCV are over this suite's eight rows only; the registry
+  hurdle carries the multiplicity across studies. The two state-gated signals have a shorter date range (bear states
+  only), so their power is lower and their results are reported with their date counts.
+- **Not tested here.** Earnings-cycle proxies need an earnings calendar this service does not have and are left for a
+  separate registration with a gap-and-volume proxy.
