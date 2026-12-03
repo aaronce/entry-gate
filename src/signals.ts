@@ -240,3 +240,28 @@ export function signalsAtI(s: SeriesPack, t: number): Record<SignalNameI, number
   out.bsadf_252 = bsadf(s.bars.map((b) => b.c), t);
   return out;
 }
+
+// Registered study S-J (design.md §9): the same constructions as the sector signals, on a sub-industry peer basket instead
+// of a sector ETF. `sectorC` of the pack carries the basket index here (see theme.ts).
+export const SIGNAL_NAMES_J = ["theme_mom_63", "theme_dd_vn", "theme_ma_dist", "theme_corr_63", "theme_corr_chg", "stock_vs_theme_63", "theme_rv_21"] as const;
+export type SignalNameJ = (typeof SIGNAL_NAMES_J)[number];
+
+export function signalsAtJ(s: SeriesPack, t: number): Record<SignalNameJ, number> {
+  const out = {} as Record<SignalNameJ, number>;
+  const th = s.sectorC;
+  if (!th || !Number.isFinite(th[t]) || !Number.isFinite(th[t - 251])) {
+    for (const n of SIGNAL_NAMES_J) out[n] = NaN;
+    return out;
+  }
+  const tl = th.map((v, k) => (k ? Math.log(v / th[k - 1]) : NaN));
+  out.theme_mom_63 = th[t] / th[t - 63] - 1;
+  const hi = Math.max(...th.slice(t - 251, t + 1));
+  out.theme_dd_vn = Math.log(th[t] / hi) / (std1(tl.slice(t - 62, t + 1)) * Math.sqrt(21));
+  out.theme_ma_dist = mean(th.slice(t - 20, t + 1)) / mean(th.slice(t - 199, t + 1));
+  const c63 = corr(s.lr, tl, t - 62, t);
+  out.theme_corr_63 = c63;
+  out.theme_corr_chg = c63 - corr(s.lr, tl, t - 314, t - 63);
+  out.stock_vs_theme_63 = s.bars[t].c / s.bars[t - 63].c - th[t] / th[t - 63];
+  out.theme_rv_21 = std1(tl.slice(t - 20, t + 1)) * Math.sqrt(252);
+  return out;
+}

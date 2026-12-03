@@ -28,6 +28,7 @@ export const VARIANTS_TRIED: readonly Variant[] = [
   { id: "s-g-signals", date: "2026-12-03", note: "S-G: 26 literature signals plus the gate score baseline, each against 3 outcomes (20-session excess, 60-session excess, triple-barrier label); Romano-Wolf and CSCV reported on top", arms: 81 },
   { id: "s-h-trend-drawdown", date: "2026-12-04", note: "S-H: 4 trend-state and drawdown signals (MA21/MA200, pullback inside an uptrend, volatility-normalised drawdown from the 252-day high, the same inside a negative 12-month trend), each against the same 3 outcomes; the gate score is re-run as a baseline row and not counted again", arms: 12 },
   { id: "s-i-state-comovement", date: "2026-12-04", note: "S-I: 7 market-state, sector co-movement and explosive-price signals (panic-state beta and loser rank, sector correlation level and change, sector realised volatility, 5-day run against the name's own history, BSADF statistic), each against the same 3 outcomes; the gate score is re-run as a baseline and not counted again", arms: 21 },
+  { id: "s-j-theme-basket", date: "2026-12-04", note: "S-J: 7 signals on a sub-industry peer basket (momentum, drawdown in volatility units, distance from the 200-day average, correlation level and change, stock against basket, basket volatility), each against the same 3 outcomes; the gate score is re-run as a baseline and not counted again", arms: 21 },
 ];
 
 /** Untouched test period: replays report it separately; nothing may be tuned on it (design.md §7). */

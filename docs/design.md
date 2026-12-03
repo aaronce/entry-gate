@@ -497,3 +497,37 @@ score). The service and the descriptive context fields stay, as a record of how 
   only), so their power is lower and their results are reported with their date counts.
 - **Not tested here.** Earnings-cycle proxies need an earnings calendar this service does not have and are left for a
   separate registration with a gap-and-volume proxy.
+
+### S-J: sub-industry theme signals (written 2026-12-04, before it was run)
+- **Why.** The per-name signals in S-G, S-H and S-I look at one name's own price. A caller's losing entries, scored only by
+  where they were bought, did not separate on any of them, while a look at the same entries by group showed the outcomes
+  piling up in one sub-industry. A per-name gate cannot see that. This asks whether the state of a name's *theme* (the
+  other members of its sub-industry) predicts the name's next 20 sessions, which is the price-only counterpart of the
+  co-movement and crowding ideas in the literature (Barroso, Edelen and Karehnke on price-based crowding proxies;
+  industry momentum).
+- **Question, data, sample, outcomes, statistic, decision rule.** Exactly S-G's, unchanged.
+- **Theme basket (`src/theme.ts`).** The equal-weight index of the *other* members of the name's sub-industry: on each
+  date, the mean daily log return of the peers that have one, requiring at least 3 peers; the name itself is excluded so
+  its own move never feeds its signals. Sub-industries with fewer than 4 studied names have no basket and the name drops
+  out of S-J. **Known biases, stated in advance:** the sub-industry labels are today's (committed constituents file) and
+  are applied to the whole history, so a name is placed in a theme it may not have belonged to earlier, and names that
+  left the index have no label and no basket. The peers are whichever studied names carry the label, including dates
+  before they joined the index.
+- **Signals (7, `signalsAtJ`, fixed here), all on the basket index `th`.**
+  - `theme_mom_63`: `th[t]` over `th[t-63]` minus one.
+  - `theme_dd_vn`: log of `th[t]` over its 252-session high, divided by the basket's 63-session standard deviation of daily
+    log returns times the square root of 21.
+  - `theme_ma_dist`: mean of the last 21 basket levels over the mean of the last 200.
+  - `theme_corr_63`: correlation of the name's daily log returns with the basket's over 63 sessions.
+  - `theme_corr_chg`: that correlation minus the same over the 252 sessions ending 63 sessions earlier.
+  - `stock_vs_theme_63`: the name's 63-session simple return minus the basket's.
+  - `theme_rv_21`: annualised 21-session standard deviation of the basket's daily log returns.
+- **Predictions (from the literature; the test is two-sided).** `theme_mom_63` and `theme_ma_dist` positive (industry
+  momentum continues); `theme_dd_vn` positive (a deeper theme drawdown is worse); `theme_corr_chg` and `theme_rv_21`
+  negative (rising co-movement and a volatile theme are the risk states); `stock_vs_theme_63` negative (a name running ahead
+  of its theme gives some back). `theme_corr_63` has no stated sign. An opposite-signed pass is a hypothesis, not support.
+- **Counting.** 7 signals by 3 outcomes = 21 new arms in `VARIANTS_TRIED` (hurdle 3.65 over all registered arms). The
+  gate-score baseline is not counted again. Romano-Wolf and CSCV are over this suite's eight rows only.
+- **What a pass would and would not mean.** A pass would be a candidate for a registered study of how a caller could use a
+  theme-level state, for example when sizing or timing entries across names in one theme. It would not be evidence about any
+  one name's entry price.

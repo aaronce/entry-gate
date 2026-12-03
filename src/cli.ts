@@ -14,6 +14,7 @@ import { day, type Bar } from "./indicators.ts";
 import { AlpacaData, fetchVixCloses } from "./market-data.ts";
 import { PARAMS_VERSION } from "./premium.ts";
 import { DEFAULT_REPLAY, closesOf, replayTicker, splitSummary, type DecisionOutcome } from "./replay.ts";
+import { parseSubIndustry, themeIndices } from "./theme.ts";
 import { isMemberOn, parseMembershipCsv, parseSectorMap, tickersInWindow } from "./universe.ts";
 import { TEST_FROM } from "./variants.ts";
 import { analyzeStudy, sampleDatesOf, STATUS_QUO_CAP_BPS, studyTickerDetailed, type Rec } from "./study.ts";
@@ -23,7 +24,7 @@ import { normaliseTicker, snapshot } from "./service.ts";
 import { isMain } from "./is-main.ts";
 import { parseInclude } from "./extras.ts";
 import { runScan, type BuyInput } from "./scan.ts";
-import { analyzeSignals, sigTicker, SUITE_G, SUITE_H, SUITE_I, type SigRec } from "./signal-study.ts";
+import { analyzeSignals, sigTicker, SUITE_G, SUITE_H, SUITE_I, SUITE_J, type SigRec } from "./signal-study.ts";
 import { summariseScan } from "./scan-stats.ts";
 
 function loadEnv() {
@@ -48,7 +49,7 @@ function flags(argv: string[]) {
   return { pos, f };
 }
 
-const USAGE = "Usage: cli.ts snapshot TICKER... [--history] [--as-of YYYY-MM-DD] [--include timeframes,flow,book|all] | record '<json>' | report | scan BUYS.json | signals [TICKER...] [--suite g|h|i] [--years N] [--membership CSV] [--sectors JSON] [--test-from DATE] | study [TICKER...] [--years N] [--membership CSV] [--sectors JSON] [--test-from DATE] [--cap-bps N] | replay [TICKER...] [--years N] [--every N] [--membership CSV] [--sectors JSON] [--test-from DATE] [--fill-through-bps N] [--no-vix]";
+const USAGE = "Usage: cli.ts snapshot TICKER... [--history] [--as-of YYYY-MM-DD] [--include timeframes,flow,book|all] | record '<json>' | report | scan BUYS.json | signals [TICKER...] [--suite g|h|i|j] [--years N] [--membership CSV] [--sectors JSON] [--test-from DATE] | study [TICKER...] [--years N] [--membership CSV] [--sectors JSON] [--test-from DATE] [--cap-bps N] | replay [TICKER...] [--years N] [--every N] [--membership CSV] [--sectors JSON] [--test-from DATE] [--fill-through-bps N] [--no-vix]";
 
 export async function main(argv = process.argv.slice(2)) {
   loadEnv();
@@ -159,8 +160,10 @@ export async function main(argv = process.argv.slice(2)) {
   if (sub === "signals") {
     // Registered studies S-G and S-H (design.md §9): signals on the point-in-time universe (--suite g, the default, or h).
     const { pos, f } = flags(rest);
-    if (f.suite !== undefined && f.suite !== "g" && f.suite !== "h" && f.suite !== "i") throw new Error("--suite must be g, h or i");
-    const suite = f.suite === "h" ? SUITE_H : f.suite === "i" ? SUITE_I : SUITE_G;
+    if (f.suite !== undefined && f.suite !== "g" && f.suite !== "h" && f.suite !== "i" && f.suite !== "j") throw new Error("--suite must be g, h, i or j");
+    const suite = f.suite === "h" ? SUITE_H : f.suite === "i" ? SUITE_I : f.suite === "j" ? SUITE_J : SUITE_G;
+    if (suite.id === "S-J" && typeof f.sectors !== "string") throw new Error("--suite j needs --sectors (sub-industry labels)");
+    const held = new Map<string, Bar[]>(); // S-J only: theme baskets need every name's bars before any signal is built
     const years = Number(f.years ?? 9);
     const testFrom = typeof f["test-from"] === "string" ? f["test-from"] : TEST_FROM;
     const sessions = Math.ceil(years * 252) + 60 + 60 + 300;
@@ -189,10 +192,21 @@ export async function main(argv = process.argv.slice(2)) {
       try { bars = await md.dailyBars(t, sessions); } catch (e: any) { coverage.errors.push(`${t}: ${e?.message ?? e}`); continue; }
       if (bars.length === 0) { coverage.no_bars.push(t); continue; }
       if (bars.length <= 400) { coverage.too_short.push(t); continue; }
+      if (suite.id === "S-J") { held.set(t, bars); continue; }
       const { recs, dropped_gap } = sigTicker(t, bars, { spy, sector: await sectorFor(sectorOf.get(t)), spyIndex, sampleDates, isMember: spells ? (d) => isMemberOn(spells, t, d) : undefined }, suite);
       if (recs.length) coverage.studied++;
       coverage.dropped_gap += dropped_gap;
       for (const r of recs) all.push(r);
+    }
+    if (suite.id === "S-J") {
+      const themes = themeIndices(held, parseSubIndustry(JSON.parse(fs.readFileSync(f.sectors as string, "utf8"))));
+      console.error(`[signals] theme baskets for ${themes.size} of ${held.size} names`);
+      for (const [t, bars] of held) {
+        const { recs, dropped_gap } = sigTicker(t, bars, { spy, sector: themes.get(t) ?? null, spyIndex, sampleDates, isMember: spells ? (d) => isMemberOn(spells, t, d) : undefined }, suite);
+        if (recs.length) coverage.studied++;
+        coverage.dropped_gap += dropped_gap;
+        for (const r of recs) all.push(r);
+      }
     }
     console.error(`[signals] ${tickers.length}/${tickers.length} tickers, ${all.length} decisions; analysing`);
     const notes: string[] = [];
