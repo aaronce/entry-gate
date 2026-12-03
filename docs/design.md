@@ -380,3 +380,22 @@ does better. The caller's own details live with the caller; only the generic des
 If S-C's headline fails in both periods, retire the verdict (set `ENTRY_PREMIUM_DISABLED=1`, stop developing the
 score). The service and the descriptive context fields stay, as a record of how stretched S&P 500 names behave.
 
+### S-F: exploratory scan of indicators the gate does not use (written 2026-12-03, before it was run)
+- **Why.** Scoring a caller's recorded entries as of their decision dates showed that most of the losing ones were FAIR,
+  and that no gate component or context field separated losers from winners. This asks whether any *other* common technical
+  indicator was already bearish on those losers.
+- **What.** `src/scan.ts`: MACD histogram, ADX/DI, Aroon, Ichimoku cloud, Supertrend, 50/200 and 200-day-slope state, rate
+  of change at 5/21/63/126 sessions, Stochastic, CCI, RSI slope, Bollinger %B and width, Donchian and 52-week position,
+  distance below the 20-day high, ATR expansion, OBV slope, Chaikin money flow, MFI, up/down volume, volume trend, and
+  relative strength against SPY. Each has one textbook bearish rule, fixed here and in the code before any result is seen.
+- **Outcomes.** Loss = return below 0 over the next 20 sessions (entries with fewer than 20 sessions after them are left
+  out), and a second pass on return to date. Excess return is against SPY over the same window.
+- **Statistics.** For each rule: loss rate when flagged and when not, the share of losers it flagged, mean excess return,
+  and a two-sided Fisher exact p; for each continuous reading: Spearman rho with excess return. A result counts as
+  noteworthy only below the Bonferroni bar printed with the results (0.05 over every test made).
+- **What it cannot show.** A small set of overlapping, correlated entries in one market regime. A pass would be a
+  *hypothesis*, not a finding: it would need its own registered study on the full S&P 500 history with a held-out period.
+  Nothing is tuned on these entries, no rule may be changed after seeing them, and no indicator enters the score, the
+  verdict or the entry zone. The caller's entries and the scan output stay with the caller, not in this repo.
+- **Decision rule.** Nothing is adopted from this scan. An indicator that clears the Bonferroni bar and agrees in both
+  outcomes earns a registered replay (new `VARIANTS_TRIED` row) and no more.

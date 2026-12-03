@@ -24,6 +24,7 @@ export const VARIANTS_TRIED: readonly Variant[] = [
   { id: "s-c-delay", date: "2026-11-29", note: "S-C: option (c). Delays d1/d3/d5/d10 vs d0 on the top sector-net-burst decile with placebo deciles 2-9; headline d5-d0; plus 8 descriptive splits", arms: 12 },
   { id: "s-e-entry", date: "2026-11-29", note: "S-E: entry mechanics of a caller's order rule on a proxy population. Arms A, B, C (3 depths x 3 windows x chase/skip = 18), D; headline B-A at 60 sessions; plus VIX-tercile and news-proxy splits", arms: 28 },
   { id: "extras-descriptive", date: "2026-11-29", note: "opt-in descriptive extras (multi-timeframe EMA/SMA/RSI, volume pressure and profile, top of book); never scored, no hypothesis", arms: 0 },
+  { id: "s-f-loser-scan", date: "2026-12-03", note: "S-F: exploratory scan of ~30 indicators the gate does not use, against a caller's losing entries (loss vs a fixed bearish rule, Fisher + Spearman, Bonferroni bar). Hypothesis generation only; nothing is tuned and nothing feeds the score", arms: 0 },
 ];
 
 /** Untouched test period: replays report it separately; nothing may be tuned on it (design.md §7). */

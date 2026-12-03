@@ -22,6 +22,8 @@ import { parseRecordInput, record, report } from "./shadow.ts";
 import { normaliseTicker, snapshot } from "./service.ts";
 import { isMain } from "./is-main.ts";
 import { parseInclude } from "./extras.ts";
+import { scanBuy, type BuyInput, type BuyScan } from "./scan.ts";
+import { summariseScan } from "./scan-stats.ts";
 
 function loadEnv() {
   try {
@@ -45,7 +47,7 @@ function flags(argv: string[]) {
   return { pos, f };
 }
 
-const USAGE = "Usage: cli.ts snapshot TICKER... [--history] [--as-of YYYY-MM-DD] [--include timeframes,flow,book|all] | record '<json>' | report | study [TICKER...] [--years N] [--membership CSV] [--sectors JSON] [--test-from DATE] [--cap-bps N] | replay [TICKER...] [--years N] [--every N] [--membership CSV] [--sectors JSON] [--test-from DATE] [--fill-through-bps N] [--no-vix]";
+const USAGE = "Usage: cli.ts snapshot TICKER... [--history] [--as-of YYYY-MM-DD] [--include timeframes,flow,book|all] | record '<json>' | report | scan BUYS.json | study [TICKER...] [--years N] [--membership CSV] [--sectors JSON] [--test-from DATE] [--cap-bps N] | replay [TICKER...] [--years N] [--every N] [--membership CSV] [--sectors JSON] [--test-from DATE] [--fill-through-bps N] [--no-vix]";
 
 export async function main(argv = process.argv.slice(2)) {
   loadEnv();
@@ -142,6 +144,24 @@ export async function main(argv = process.argv.slice(2)) {
     if (spells) notes.push(`${coverage.no_bars.length} universe names had no bars from the data source (delisted or renamed): survivorship is reduced, not removed; delisting returns are not included`);
     if (coverage.errors.length) notes.push(`INCOMPLETE: ${coverage.errors.length} of ${coverage.requested} tickers failed to fetch after retries; results are biased towards the names that loaded. Do not interpret this run.`);
     return print({ params_version: PARAMS_VERSION, window: [windowFrom, windowTo], coverage, notes, ...splitSummary(all, testFrom, opts, PARAMS_VERSION) });
+  }
+  if (sub === "scan") {
+    // Registered exploratory scan S-F (design.md §9): indicators the gate does not use, on a caller's buys.
+    // Input: a local JSON file [{"ticker":"NVDA","date":"2026-05-29"}, ...] of decision dates (ET). Keep it and the output
+    // out of the repo: they describe the caller's real trades.
+    const { pos } = flags(rest);
+    if (!pos[0]) throw new Error(USAGE);
+    const buys: BuyInput[] = JSON.parse(fs.readFileSync(pos[0], "utf8"));
+    const spy = await md.dailyBars("SPY", 900);
+    const bars = new Map<string, Bar[]>();
+    const scans: BuyScan[] = [];
+    const skipped: string[] = [];
+    for (const b of buys) {
+      if (!bars.has(b.ticker)) bars.set(b.ticker, await md.dailyBars(b.ticker, 900).catch(() => []));
+      const s = scanBuy(b, bars.get(b.ticker)!, spy);
+      if (s) scans.push(s); else skipped.push(`${b.ticker} ${b.date}`);
+    }
+    return print({ params_version: PARAMS_VERSION, buys: buys.length, scanned: scans.length, skipped, forward_20: summariseScan(scans, "fwd"), to_date: summariseScan(scans, "now") });
   }
   if (sub === "study") {
     // Registered studies S-D, S-C, S-E (design.md §9). The status-quo cap defaults to STATUS_QUO_CAP_BPS; --cap-bps or
