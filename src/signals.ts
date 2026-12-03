@@ -1,0 +1,166 @@
+// Registered study S-G (design.md §9): literature signals the gate does not use. DESCRIPTIVE / RESEARCH ONLY: nothing
+// here feeds the score, the verdict or the entry zone (AGENTS.md rule 8). Every definition below is fixed in the
+// pre-registration; none may change after results are seen.
+//
+// Convention: signals at decision index t use bars[0..t] (the decision day's close included), so appending later bars never
+// changes a value. `spy` and `sector` are close series aligned to `bars` by index (NaN where a date is missing).
+import { atr, mean, std1, type Bar } from "./indicators.ts";
+
+export const SIGNAL_NAMES = [
+  "hi52_near", "overnight_21", "intraday_21", "on_minus_id_63", "beta_252", "resid_rev_5", "resid_rev_21", "resid_mom_12_1",
+  "mom_12_1", "id_value", "mom_x_smooth", "ret5_x_relvol", "tsmom_vs", "eff_ratio_20", "chop_14", "variance_ratio_4",
+  "perm_entropy_60", "avwap_dist_low252", "avwap_dist_maxvol63", "rsi2", "connors_rsi", "williams_vix_fix", "amihud_21",
+  "vol_shock_5_250", "skew_21", "max_ret_21", "idio_vol_63", "sector_mom_63", "stock_vs_sector_63",
+] as const;
+export type SignalName = (typeof SIGNAL_NAMES)[number];
+
+/** Warm-up: the deepest lookback (252-day high and beta) plus slack. */
+export const SIGNAL_WARMUP = 260;
+
+export interface SeriesPack {
+  bars: Bar[];
+  /** Log returns: close to close, close(prev) to open, open to close. Index 0 is NaN. */
+  lr: number[];
+  on: number[];
+  id: number[];
+  /** SPY log return aligned to bars (NaN when either date is missing). */
+  sr: number[];
+  spyC: number[];
+  sectorC: number[] | null;
+  atr14: number[];
+}
+
+export function packSeries(bars: Bar[], spyC: number[], sectorC: number[] | null): SeriesPack {
+  const n = bars.length;
+  const lr = new Array<number>(n).fill(NaN), on = new Array<number>(n).fill(NaN), id = new Array<number>(n).fill(NaN), sr = new Array<number>(n).fill(NaN);
+  for (let k = 1; k < n; k++) {
+    lr[k] = Math.log(bars[k].c / bars[k - 1].c);
+    on[k] = Math.log(bars[k].o / bars[k - 1].c);
+    id[k] = Math.log(bars[k].c / bars[k].o);
+    sr[k] = Math.log(spyC[k] / spyC[k - 1]);
+  }
+  return { bars, lr, on, id, sr, spyC, sectorC, atr14: atr(bars, 14) };
+}
+
+const sum = (a: number[], from: number, to: number) => { let s = 0; for (let k = from; k <= to; k++) s += a[k]; return s; };
+
+function beta(lr: number[], sr: number[], t: number, n: number): number {
+  let sx = 0, sy = 0, sxx = 0, sxy = 0, m = 0;
+  for (let k = t - n + 1; k <= t; k++) {
+    const x = sr[k], y = lr[k];
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+    sx += x; sy += y; sxx += x * x; sxy += x * y; m++;
+  }
+  if (m < n * 0.9) return NaN;
+  const vx = sxx / m - (sx / m) ** 2;
+  return vx > 0 ? (sxy / m - (sx / m) * (sy / m)) / vx : NaN;
+}
+
+/** Wilder RSI over the last bars of a close array (n periods). */
+function rsiLast(c: number[], n: number): number {
+  if (c.length < n + 1) return NaN;
+  let ag = 0, al = 0;
+  for (let k = 1; k <= n; k++) { const d = c[k] - c[k - 1]; if (d > 0) ag += d; else al -= d; }
+  ag /= n; al /= n;
+  for (let k = n + 1; k < c.length; k++) { const d = c[k] - c[k - 1]; ag = (ag * (n - 1) + (d > 0 ? d : 0)) / n; al = (al * (n - 1) + (d < 0 ? -d : 0)) / n; }
+  return al === 0 ? (ag > 0 ? 100 : 50) : 100 - 100 / (1 + ag / al);
+}
+
+/** Connors RSI: mean of RSI(3) of the close, RSI(2) of the up/down streak, and the 100-day percent rank of the 1-day return. */
+function connorsRsi(c: number[]): number {
+  const w = c.slice(-110);
+  if (w.length < 105) return NaN;
+  const streak: number[] = [0];
+  for (let k = 1; k < w.length; k++) streak.push(w[k] > w[k - 1] ? Math.max(1, streak[k - 1] + 1) : w[k] < w[k - 1] ? Math.min(-1, streak[k - 1] - 1) : 0);
+  const rocs = w.map((x, k) => (k ? x / w[k - 1] - 1 : NaN));
+  const now = rocs[rocs.length - 1], prior = rocs.slice(-101, -1);
+  const rank = (100 * prior.filter((x) => x < now).length) / prior.length;
+  return (rsiLast(w, 3) + rsiLast(streak, 2) + rank) / 3;
+}
+
+/** Normalised permutation entropy (order 3) of the last `n` closes. */
+function permEntropy(c: number[], n: number): number {
+  const w = c.slice(-n);
+  if (w.length < n) return NaN;
+  const counts = new Array(8).fill(0);
+  let total = 0;
+  for (let k = 0; k + 2 < w.length; k++) {
+    const [a, b, d] = [w[k], w[k + 1], w[k + 2]];
+    const code = (a < b ? 1 : 0) * 4 + (b < d ? 1 : 0) * 2 + (a < d ? 1 : 0);
+    counts[code]++; total++;
+  }
+  let h = 0;
+  for (const x of counts) if (x) h -= (x / total) * Math.log(x / total);
+  return h / Math.log(6);
+}
+
+function avwap(bars: Bar[], from: number, to: number): number {
+  let pv = 0, v = 0;
+  for (let k = from; k <= to; k++) { pv += ((bars[k].h + bars[k].l + bars[k].c) / 3) * bars[k].v; v += bars[k].v; }
+  return v > 0 ? pv / v : NaN;
+}
+
+export function signalsAt(s: SeriesPack, t: number): Record<SignalName, number> {
+  const b = s.bars, c = (k: number) => b[k].c;
+  const out = {} as Record<SignalName, number>;
+  const hi252 = Math.max(...b.slice(t - 251, t + 1).map((x) => x.h));
+  out.hi52_near = c(t) / hi252;
+  out.overnight_21 = sum(s.on, t - 20, t);
+  out.intraday_21 = sum(s.id, t - 20, t);
+  out.on_minus_id_63 = sum(s.on, t - 62, t) - sum(s.id, t - 62, t);
+  const bt = beta(s.lr, s.sr, t, 252);
+  out.beta_252 = bt;
+  const resid = (k: number) => s.lr[k] - bt * s.sr[k];
+  const rs = (from: number, to: number) => { let a = 0; for (let k = from; k <= to; k++) a += resid(k); return a; };
+  out.resid_rev_5 = rs(t - 4, t);
+  out.resid_rev_21 = rs(t - 20, t);
+  out.resid_mom_12_1 = rs(t - 251, t - 21);
+  const pret = sum(s.lr, t - 251, t - 21);
+  out.mom_12_1 = pret;
+  let neg = 0, pos = 0, m = 0;
+  for (let k = t - 251; k <= t - 21; k++) { if (s.lr[k] < 0) neg++; else if (s.lr[k] > 0) pos++; m++; }
+  const idv = Math.sign(pret) * ((neg - pos) / m);
+  out.id_value = idv;
+  out.mom_x_smooth = pret * -idv;
+  const v5 = mean(b.slice(t - 4, t + 1).map((x) => x.v)), v60 = mean(b.slice(t - 59, t + 1).map((x) => x.v));
+  out.ret5_x_relvol = sum(s.lr, t - 4, t) * (v60 > 0 ? v5 / v60 - 1 : NaN);
+  out.tsmom_vs = pret / (std1(s.lr.slice(t - 251, t + 1)) * Math.sqrt(231));
+  let path = 0;
+  for (let k = t - 19; k <= t; k++) path += Math.abs(c(k) - c(k - 1));
+  out.eff_ratio_20 = path > 0 ? Math.abs(c(t) - c(t - 20)) / path : NaN;
+  let trs = 0, mx = -Infinity, mn = Infinity;
+  for (let k = t - 13; k <= t; k++) {
+    trs += Math.max(b[k].h - b[k].l, Math.abs(b[k].h - b[k - 1].c), Math.abs(b[k].l - b[k - 1].c));
+    mx = Math.max(mx, b[k].h); mn = Math.min(mn, b[k].l);
+  }
+  out.chop_14 = mx > mn ? (100 * Math.log10(trs / (mx - mn))) / Math.log10(14) : NaN;
+  const r1 = s.lr.slice(t - 99, t + 1), r4: number[] = [];
+  for (let k = 3; k < r1.length; k++) r4.push(r1[k] + r1[k - 1] + r1[k - 2] + r1[k - 3]);
+  out.variance_ratio_4 = std1(r4) ** 2 / (4 * std1(r1) ** 2);
+  out.perm_entropy_60 = permEntropy(b.slice(0, t + 1).map((x) => x.c), 60);
+  let lowIdx = t - 251, volIdx = t - 62;
+  for (let k = t - 251; k <= t; k++) if (b[k].l < b[lowIdx].l) lowIdx = k;
+  for (let k = t - 62; k <= t; k++) if (b[k].v > b[volIdx].v) volIdx = k;
+  out.avwap_dist_low252 = c(t) / avwap(b, lowIdx, t) - 1;
+  out.avwap_dist_maxvol63 = c(t) / avwap(b, volIdx, t) - 1;
+  const closes = b.slice(t - 120, t + 1).map((x) => x.c);
+  out.rsi2 = rsiLast(closes, 2);
+  out.connors_rsi = connorsRsi(closes);
+  const hc22 = Math.max(...b.slice(t - 21, t + 1).map((x) => x.c));
+  out.williams_vix_fix = (100 * (hc22 - b[t].l)) / hc22;
+  let am = 0;
+  for (let k = t - 20; k <= t; k++) am += Math.abs(s.lr[k]) / (c(k) * b[k].v || NaN);
+  out.amihud_21 = Math.log((am / 21) * 1e6);
+  const v250 = mean(b.slice(t - 249, t + 1).map((x) => x.v));
+  out.vol_shock_5_250 = v250 > 0 && v5 > 0 ? Math.log(v5 / v250) : NaN;
+  const r21 = s.lr.slice(t - 20, t + 1), mu = mean(r21), sd = std1(r21);
+  out.skew_21 = sd > 0 ? mean(r21.map((x) => ((x - mu) / sd) ** 3)) : NaN;
+  out.max_ret_21 = Math.max(...r21);
+  const rr: number[] = [];
+  for (let k = t - 62; k <= t; k++) rr.push(resid(k));
+  out.idio_vol_63 = std1(rr);
+  const sec = s.sectorC;
+  out.sector_mom_63 = sec ? sec[t] / sec[t - 63] - 1 : NaN;
+  out.stock_vs_sector_63 = sec ? c(t) / c(t - 63) - sec[t] / sec[t - 63] : NaN;
+  return out;
+}
