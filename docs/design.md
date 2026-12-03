@@ -399,3 +399,37 @@ score). The service and the descriptive context fields stay, as a record of how 
   verdict or the entry zone. The caller's entries and the scan output stay with the caller, not in this repo.
 - **Decision rule.** Nothing is adopted from this scan. An indicator that clears the Bonferroni bar and agrees in both
   outcomes earns a registered replay (new `VARIANTS_TRIED` row) and no more.
+
+### S-G: candidate signals from the literature, tested on the full universe (written 2026-12-03, before it was run)
+- **Question.** Does any signal the gate does not use predict the next 20 sessions' excess return on S&P 500 names, in a
+  training period and in the untouched test period? The gate's own score is run as a baseline row.
+- **Data.** The point-in-time S&P 500 universe, daily bars only (Alpaca), the same contiguity rule as the other studies,
+  decisions every 5th session from 2017, one decision per name per date. Train is before `TEST_FROM`, test from it.
+  Signals use bars up to and including the decision day's close. Entry is the next session's open.
+- **Signals (26, each a single number per decision, definitions in `src/signals.ts`, fixed here).** `hi52_near` (close over
+  the 252-day high), `overnight_21` and `intraday_21` (sums of close-to-open and open-to-close log returns), `on_minus_id_63`,
+  `beta_252`, `resid_rev_5` and `resid_rev_21` (sum of market-residual returns), `resid_mom_12_1`, `mom_12_1`,
+  `id_value` and `mom_x_smooth` (information discreteness, Da, Gurun and Warachka), `ret5_x_relvol` (5-day return times
+  relative volume), `tsmom_vs` (12-1 return over its own volatility), `eff_ratio_20` (Kaufman), `chop_14`,
+  `variance_ratio_4` (Lo-MacKinlay; a stand-in for the Hurst exponent, not rescaled-range), `perm_entropy_60`,
+  `avwap_dist_low252` and `avwap_dist_maxvol63` (anchored VWAP), `rsi2`, `connors_rsi`, `williams_vix_fix`,
+  `amihud_21`, `vol_shock_5_250`, `skew_21`, `max_ret_21`, `idio_vol_63`, `sector_mom_63` and `stock_vs_sector_63`.
+  `gate_score` is the baseline.
+- **Outcomes.** Primary: excess return over SPY over the next 20 sessions from the next open. Secondary (reported, same
+  hurdle arithmetic): the same over 60 sessions, and the triple-barrier label (+1 if the close-to-close path touches
+  entry plus 2 ATR first, -1 if entry minus 2 ATR first, 0 if neither in 20 sessions; a bar touching both counts -1).
+- **Statistic.** On each sample date with at least 50 names, the cross-sectional Spearman correlation (IC) of the signal
+  with the outcome; the IC series' mean and Newey-West t (5 lags), per period. Also the top-quintile minus bottom-quintile
+  mean outcome per date. Two-sided: the sign is reported, not assumed.
+- **Counting.** 27 signal rows by 3 outcomes = 81 arms, registered in `VARIANTS_TRIED`; the hurdle is `tHurdle()` over all
+  registered arms. Beyond that: Romano-Wolf stepdown adjusted p-values (moving-block bootstrap of the IC series, block 6,
+  2000 draws) for the 27 primary rows, and the probability of backtest overfitting by combinatorially symmetric
+  cross-validation (16 blocks, signals and their negatives as strategies) on the primary IC matrix.
+- **Decision rule, applied mechanically.** A signal is a *candidate* only if its primary-outcome IC t reaches the hurdle
+  with the same sign in train **and** test, and its Romano-Wolf adjusted p in the test period is below 0.05. A candidate
+  earns a further registered study of how a caller would use it; it is not wired into anything. Everything else is
+  reported as no detectable effect. No signal is tuned, re-signed or re-defined after seeing results.
+- **Not tested here, and why.** Post-earnings drift and analyst revisions, options-implied signals and short interest need
+  data this service does not have. A gradient-boosted joint model and regime models (HMM, change-point) need a modelling
+  stack this repo does not carry; they are left for a later registered study.
+
