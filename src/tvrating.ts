@@ -136,7 +136,11 @@ export function tvSeries(bars: Bar[]): TvSeries {
     if (Number.isFinite(macd[i]) && Number.isFinite(sig[i])) set("macd", macd[i] > sig[i], macd[i] < sig[i]);
     if (f(srk) && f(srd)) set("stochrsi", srk[i] < 20 && srd[i] < 20 && srk[i] > srd[i] && srk[i - 1] < srd[i - 1], srk[i] > 80 && srd[i] > 80 && srk[i] < srd[i] && srk[i - 1] > srd[i - 1]);
     if (f(val.willr14)) set("willr14", val.willr14[i] < -80 && val.willr14[i] > val.willr14[i - 1], val.willr14[i] > -20 && val.willr14[i] < val.willr14[i - 1]);
-    if (f(val.bbp) && Number.isFinite(e13[i - 1])) set("bbp", val.bbp[i] > 0 && val.bbp[i] > val.bbp[i - 1] && e13[i] > e13[i - 1], val.bbp[i] < 0 && val.bbp[i] < val.bbp[i - 1] && e13[i] < e13[i - 1]);
+    if (Number.isFinite(e13[i - 1])) {
+      // Elder's rule: buy in an uptrend (EMA13 rising) when bear power is below zero and rising; sell in a downtrend when bull power is above zero and falling
+      const bull = h[i] - e13[i], bull1 = h[i - 1] - e13[i - 1], bear = l[i] - e13[i], bear1 = l[i - 1] - e13[i - 1];
+      set("bbp", e13[i] > e13[i - 1] && bear < 0 && bear > bear1, e13[i] < e13[i - 1] && bull > 0 && bull < bull1);
+    }
     if (Number.isFinite(val.uo[i])) set("uo", val.uo[i] > 70, val.uo[i] < 30);
   }
 
@@ -147,14 +151,15 @@ export function tvSeries(bars: Bar[]): TvSeries {
   for (let i = 19; i < n; i++) { let a = 0, b = 0; for (let j = i - 19; j <= i; j++) { a += c[j] * v[j]; b += v[j]; } if (b > 0) vw[i] = a / b; }
   put("vwma20", vw);
   { const w1 = wmaS(c, 4), w2 = wmaS(c, 9), diff = c.map((_, i) => 2 * w1[i] - w2[i]); put("hma9", wmaS(diff, 3)); }
-  // Ichimoku base line (26) with the cloud rule: sell only below the cloud with conversion below base; buy mirrored
+  // Ichimoku base line (26): votes only when conversion, cloud, price and the lagging comparison all agree
   const base = nan(n), conv = nan(n), spA = nan(n), spB = nan(n);
   for (let i = 51; i < n; i++) { base[i] = (hh(h, 26, i) + ll(l, 26, i)) / 2; conv[i] = (hh(h, 9, i) + ll(l, 9, i)) / 2; }
   for (let i = 77; i < n; i++) { spA[i] = (base[i - 26] + conv[i - 26]) / 2; spB[i] = (hh(h, 52, i - 26) + ll(l, 52, i - 26)) / 2; }
   val.ichimoku = base;
   for (let i = 77; i < n; i++) {
-    const top = Math.max(spA[i], spB[i]), bot = Math.min(spA[i], spB[i]);
-    vote.ichimoku[i] = conv[i] > base[i] && c[i] > top ? 1 : conv[i] < base[i] && c[i] < bot ? -1 : 0;
+    // Four-part agreement: conversion vs base, the two spans, price vs the leading span, and price vs its close 26 sessions ago
+    vote.ichimoku[i] = conv[i] > base[i] && spA[i] > spB[i] && c[i] > spA[i] && c[i] > c[i - 26] ? 1
+      : conv[i] < base[i] && spA[i] < spB[i] && c[i] < spA[i] && c[i] < c[i - 26] ? -1 : 0;
   }
 
   const osc = nan(n), ma = nan(n), sum = nan(n);

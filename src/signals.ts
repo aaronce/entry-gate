@@ -4,6 +4,7 @@
 //
 // Convention: signals at decision index t use bars[0..t] (the decision day's close included), so appending later bars never
 // changes a value. `spy` and `sector` are close series aligned to `bars` by index (NaN where a date is missing).
+import { tvSeries, type TvSeries } from "./tvrating.ts";
 import { atr, mean, std1, type Bar } from "./indicators.ts";
 
 export const SIGNAL_NAMES = [
@@ -333,4 +334,16 @@ export function signalsAtL(s: SeriesPack, t: number): Record<SignalNameL, number
   out.svr_abn_5 = b5 && b5.sd > 0 ? (out.svr_5 - b5.mean) / b5.sd : NaN;
   out.svr_abn_21 = b21 && b21.sd > 0 ? (out.svr_21 - b21.mean) / b21.sd : NaN;
   return out;
+}
+
+
+// Registered study S-M (design.md §9): the TradingView technicals replica (src/tvrating.ts) as signals.
+export const SIGNAL_NAMES_M = ["tv_sum", "tv_osc", "tv_ma", "tv_sum_chg5"] as const;
+export type SignalNameM = (typeof SIGNAL_NAMES_M)[number];
+const tvCache = new WeakMap<object, TvSeries>();
+
+export function signalsAtM(s: SeriesPack, t: number): Record<SignalNameM, number> {
+  let tv = tvCache.get(s.bars);
+  if (!tv) { tv = tvSeries(s.bars); tvCache.set(s.bars, tv); }
+  return { tv_sum: tv.sum[t], tv_osc: tv.osc[t], tv_ma: tv.ma[t], tv_sum_chg5: tv.sum[t] - tv.sum[t - 5] };
 }

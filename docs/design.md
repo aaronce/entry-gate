@@ -581,3 +581,30 @@ score). The service and the descriptive context fields stay, as a record of how 
 - **Counting.** 4 signals by 3 outcomes = 12 new arms in `VARIANTS_TRIED` (hurdle 3.68 over all registered arms). The
   gate-score baseline is not counted again. Romano-Wolf and CSCV are over this suite's five rows. The run fails loudly
   (note `INCOMPLETE`) if any file fetch is exhausted by retries, and must not be interpreted then.
+
+### S-M: a replica of the TradingView Technicals rating (written 2026-12-04, before it was run)
+- **Why.** A user reads a charting platform's Technicals panel (11 oscillators and 15 moving averages, each voting Buy, Neutral or
+  Sell, rolled into Oscillators, Moving Averages and Summary ratings) and asks whether a Sell or Strong Sell there would have
+  warned against the entries that lost money. The gate uses about 3 of those 26 indicators and does not vote. This tests the
+  replicated rating directly, as a vote count.
+- **Question, data, sample, outcomes, statistic, decision rule.** Exactly S-G's, unchanged (daily bars, decision date's close).
+- **Replica (`src/tvrating.ts`, fixed here).** Oscillators: RSI(14), Stochastic %K(14,3,3), CCI(20), ADX(14), Awesome
+  Oscillator, Momentum(10), MACD(12,26), Stochastic RSI Fast(3,3,14,14), Williams %R(14), Bull Bear Power, Ultimate
+  Oscillator(7,14,28). Moving averages: EMA and SMA at 10, 20, 30, 50, 100, 200; Ichimoku base line(9,26,52,26); VWMA(20); Hull
+  MA(9). Moving-average vote: price above the average buys, below sells. Oscillator votes follow the platform's published
+  conventions (for example RSI buys below 30 and rising, sells above 70 and falling). Rating: mean vote; above 0.5 Strong
+  buy, above 0.1 Buy, to -0.1 Neutral, to -0.5 Sell, below Strong sell.
+- **Calibration, before any outcome was looked at.** The replica was checked against a screenshot of the panel for one name on
+  2026-12-03 (daily): all 11 oscillator values and 13 of 15 moving averages matched to the cent (the EMA200 differed by 2.5
+  because a 400-bar fetch has not converged, and fetches in the study have longer history). Two votes disagreed and the rules for
+  Bull Bear Power and Ichimoku were changed to the platform's (Elder's rule; four-part Ichimoku agreement) so the panel
+  tallies agree (Oscillators 1 sell, 9 neutral, 1 buy; Moving Averages 14 sell, 1 neutral, 0 buy; Summary 15, 10, 1).
+  Calibration used only that panel, never returns.
+- **Signals (4, `signalsAtM`).** `tv_sum` (Summary vote mean), `tv_osc`, `tv_ma`, and `tv_sum_chg5` (Summary now minus five
+  sessions ago). Individual indicators are not tested here: registering all 26 would raise the hurdle for little gain.
+  Weekly, monthly and intraday timeframes of the platform are not replicated.
+- **Predictions.** The platform's reading implies positive IC (Buy ratings outperform) on all three outcomes. The momentum
+  literature that found nothing for S-G to S-K suggests no edge, and bearish ratings after a fall can be followed by a rebound,
+  so the test is two-sided. The rating-bucket table (Strong sell to Strong buy, mean excess return and share of 60-day losers,
+  train and test) is descriptive and not a test.
+- **Counting.** 4 signals by 3 outcomes = 12 new arms in `VARIANTS_TRIED`. The gate-score baseline is not counted again.

@@ -26,7 +26,7 @@ import { parseInclude } from "./extras.ts";
 import { runScan, type BuyInput } from "./scan.ts";
 import { OSC_NAMES, MA_NAMES, ratingWord, tvSeries } from "./tvrating.ts";
 import { fetchShortVolume } from "./finra.ts";
-import { analyzeSignals, sigTicker, SUITE_G, SUITE_H, SUITE_I, SUITE_J, SUITE_K, SUITE_L, type SigRec } from "./signal-study.ts";
+import { analyzeSignals, sigTicker, SUITE_G, SUITE_H, SUITE_I, SUITE_J, SUITE_K, SUITE_L, SUITE_M, type SigRec } from "./signal-study.ts";
 import { summariseScan } from "./scan-stats.ts";
 
 function loadEnv() {
@@ -51,7 +51,7 @@ function flags(argv: string[]) {
   return { pos, f };
 }
 
-const USAGE = "Usage: cli.ts snapshot TICKER... [--history] [--as-of YYYY-MM-DD] [--include timeframes,flow,book|all] | record '<json>' | report | scan BUYS.json | signals [TICKER...] [--suite g|h|i|j|k|l] [--years N] [--membership CSV] [--sectors JSON] [--test-from DATE] | study [TICKER...] [--years N] [--membership CSV] [--sectors JSON] [--test-from DATE] [--cap-bps N] | replay [TICKER...] [--years N] [--every N] [--membership CSV] [--sectors JSON] [--test-from DATE] [--fill-through-bps N] [--no-vix]";
+const USAGE = "Usage: cli.ts snapshot TICKER... [--history] [--as-of YYYY-MM-DD] [--include timeframes,flow,book|all] | record '<json>' | report | scan BUYS.json | signals [TICKER...] [--suite g|h|i|j|k|l|m] [--years N] [--membership CSV] [--sectors JSON] [--test-from DATE] | study [TICKER...] [--years N] [--membership CSV] [--sectors JSON] [--test-from DATE] [--cap-bps N] | replay [TICKER...] [--years N] [--every N] [--membership CSV] [--sectors JSON] [--test-from DATE] [--fill-through-bps N] [--no-vix]";
 
 export async function main(argv = process.argv.slice(2)) {
   loadEnv();
@@ -171,8 +171,8 @@ export async function main(argv = process.argv.slice(2)) {
   if (sub === "signals") {
     // Registered studies S-G and S-H (design.md §9): signals on the point-in-time universe (--suite g, the default, or h).
     const { pos, f } = flags(rest);
-    if (f.suite !== undefined && f.suite !== "g" && f.suite !== "h" && f.suite !== "i" && f.suite !== "j" && f.suite !== "k" && f.suite !== "l") throw new Error("--suite must be g, h, i, j, k or l");
-    const suite = f.suite === "h" ? SUITE_H : f.suite === "i" ? SUITE_I : f.suite === "j" ? SUITE_J : f.suite === "k" ? SUITE_K : f.suite === "l" ? SUITE_L : SUITE_G;
+    if (f.suite !== undefined && f.suite !== "g" && f.suite !== "h" && f.suite !== "i" && f.suite !== "j" && f.suite !== "k" && f.suite !== "l" && f.suite !== "m") throw new Error("--suite must be g, h, i, j, k, l or m");
+    const suite = f.suite === "h" ? SUITE_H : f.suite === "i" ? SUITE_I : f.suite === "j" ? SUITE_J : f.suite === "k" ? SUITE_K : f.suite === "l" ? SUITE_L : f.suite === "m" ? SUITE_M : SUITE_G;
     if (suite.id === "S-J" && typeof f.sectors !== "string") throw new Error("--suite j needs --sectors (sub-industry labels)");
     const held = new Map<string, Bar[]>(); // S-J only: theme baskets need every name's bars before any signal is built
     const years = Number(f.years ?? 9);
@@ -232,7 +232,21 @@ export async function main(argv = process.argv.slice(2)) {
       if (shortVol.stats.errors.length) notes.push(`INCOMPLETE: ${shortVol.stats.errors.length} short-volume file fetches failed after retries; do not interpret this run. First: ${shortVol.stats.errors[0]}`);
     }
     if (coverage.errors.length) notes.push(`INCOMPLETE: ${coverage.errors.length} of ${coverage.requested} tickers failed to fetch after retries; do not interpret this run.`);
-    return print({ study: suite.id, params_version: PARAMS_VERSION, window: [windowFrom, windowTo], coverage, notes, ...analyzeSignals(all, testFrom, suite.names) });
+    let buckets: unknown;
+    if (suite.id === "S-M") {
+      // The question asked directly: average outcomes by the replicated rating word, train and test, at the decision date.
+      const word = (x: number) => (x > 0.5 ? "5 Strong buy" : x > 0.1 ? "4 Buy" : x >= -0.1 ? "3 Neutral" : x >= -0.5 ? "2 Sell" : "1 Strong sell");
+      const acc = new Map<string, { n: number; e20: number; e60: number; loss60: number }>();
+      for (const r of all) {
+        if (!Number.isFinite(r.sig[0])) continue;
+        const key = `${r.date >= testFrom ? "test" : "train"} ${word(r.sig[0])}`;
+        const a = acc.get(key) ?? { n: 0, e20: 0, e60: 0, loss60: 0 };
+        a.n++; a.e20 += r.ex20; a.e60 += r.ex60; if (r.ex60 < 0) a.loss60++;
+        acc.set(key, a);
+      }
+      buckets = [...acc.entries()].sort().map(([k, a]) => ({ bucket: k, n: a.n, mean_ex20_pct: +((100 * a.e20) / a.n).toFixed(2), mean_ex60_pct: +((100 * a.e60) / a.n).toFixed(2), share_ex60_negative: +(a.loss60 / a.n).toFixed(3) }));
+    }
+    return print({ study: suite.id, buckets, params_version: PARAMS_VERSION, window: [windowFrom, windowTo], coverage, notes, ...analyzeSignals(all, testFrom, suite.names) });
   }
   if (sub === "study") {
     // Registered studies S-D, S-C, S-E (design.md §9). The status-quo cap defaults to STATUS_QUO_CAP_BPS; --cap-bps or

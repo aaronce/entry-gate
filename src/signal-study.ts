@@ -3,7 +3,7 @@
 import { day, type Bar } from "./indicators.ts";
 import { contiguous, LOOKBACK_CHECK } from "./contiguity.ts";
 import { computeAnchors, evaluateWithAnchors, DEFAULT_PARAMS } from "./premium.ts";
-import { packSeries, signalsAt, signalsAtH, signalsAtI, signalsAtJ, signalsAtK, signalsAtL, SIGNAL_NAMES, SIGNAL_NAMES_H, SIGNAL_NAMES_I, SIGNAL_NAMES_J, SIGNAL_NAMES_K, SIGNAL_NAMES_L, SIGNAL_WARMUP, type SeriesPack } from "./signals.ts";
+import { packSeries, signalsAt, signalsAtH, signalsAtI, signalsAtJ, signalsAtK, signalsAtL, signalsAtM, SIGNAL_NAMES, SIGNAL_NAMES_H, SIGNAL_NAMES_I, SIGNAL_NAMES_J, SIGNAL_NAMES_K, SIGNAL_NAMES_L, SIGNAL_NAMES_M, SIGNAL_WARMUP, type SeriesPack } from "./signals.ts";
 import { spearman } from "./scan-stats.ts";
 import { TEST_FROM, tHurdle } from "./variants.ts";
 
@@ -15,7 +15,7 @@ export type SigName = string;
 export const SIGNALS_H = [...SIGNAL_NAMES_H, "gate_score"] as const;
 
 /** A registered signal suite: which numbers a decision record carries. `gate_score` (the baseline) is always the last name. */
-export interface Suite { id: "S-G" | "S-H" | "S-I" | "S-J" | "S-K" | "S-L"; names: readonly string[]; at: (s: SeriesPack, t: number) => Record<string, number> }
+export interface Suite { id: "S-G" | "S-H" | "S-I" | "S-J" | "S-K" | "S-L" | "S-M"; names: readonly string[]; at: (s: SeriesPack, t: number) => Record<string, number> }
 export const SUITE_G: Suite = { id: "S-G", names: SIGNALS, at: signalsAt };
 export const SIGNALS_I = [...SIGNAL_NAMES_I, "gate_score"] as const;
 export const SUITE_I: Suite = { id: "S-I", names: SIGNALS_I, at: signalsAtI };
@@ -23,6 +23,8 @@ export const SIGNALS_J = [...SIGNAL_NAMES_J, "gate_score"] as const;
 export const SUITE_J: Suite = { id: "S-J", names: SIGNALS_J, at: signalsAtJ };
 export const SIGNALS_K = [...SIGNAL_NAMES_K, "gate_score"] as const;
 export const SUITE_K: Suite = { id: "S-K", names: SIGNALS_K, at: signalsAtK };
+export const SIGNALS_M = [...SIGNAL_NAMES_M, "gate_score"] as const;
+export const SUITE_M: Suite = { id: "S-M", names: SIGNALS_M, at: signalsAtM };
 export const SIGNALS_L = [...SIGNAL_NAMES_L, "gate_score"] as const;
 export const SUITE_L: Suite = { id: "S-L", names: SIGNALS_L, at: signalsAtL };
 export const SUITE_H: Suite = { id: "S-H", names: SIGNALS_H, at: signalsAtH };
