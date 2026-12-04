@@ -156,6 +156,7 @@ export function tvSeries(bars: Bar[]): TvSeries {
   for (let i = 51; i < n; i++) { base[i] = (hh(h, 26, i) + ll(l, 26, i)) / 2; conv[i] = (hh(h, 9, i) + ll(l, 9, i)) / 2; }
   for (let i = 77; i < n; i++) { spA[i] = (base[i - 26] + conv[i - 26]) / 2; spB[i] = (hh(h, 52, i - 26) + ll(l, 52, i - 26)) / 2; }
   val.ichimoku = base;
+  val.ichi_conv = conv; val.ichi_spanA = spA; val.ichi_spanB = spB;
   for (let i = 77; i < n; i++) {
     // Four-part agreement: conversion vs base, the two spans, price vs the leading span, and price vs its close 26 sessions ago
     vote.ichimoku[i] = conv[i] > base[i] && spA[i] > spB[i] && c[i] > spA[i] && c[i] > c[i - 26] ? 1

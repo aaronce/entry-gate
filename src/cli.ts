@@ -166,7 +166,7 @@ export async function main(argv = process.argv.slice(2)) {
     const bars = (await md.dailyBars(t, 400)).filter((b) => typeof f["as-of"] !== "string" || day(b) <= f["as-of"]);
     const s = tvSeries(bars), i = bars.length - 1;
     const row = (names: readonly string[]) => Object.fromEntries(names.map((nm) => [nm, { value: Number(s.values[nm][i].toFixed(2)), vote: s.votes[nm][i] }]));
-    return print({ ticker: t, last_bar: day(bars[i]), close: bars[i].c, oscillators: row(OSC_NAMES), moving_averages: row(MA_NAMES), osc: [s.osc[i], ratingWord(s.osc[i])], ma: [s.ma[i], ratingWord(s.ma[i])], summary: [s.sum[i], ratingWord(s.sum[i])] });
+    return print({ ticker: t, last_bar: day(bars[i]), close: bars[i].c, oscillators: row(OSC_NAMES), moving_averages: row(MA_NAMES), ichimoku_detail: { conv: s.values.ichi_conv[i], spanA: s.values.ichi_spanA[i], spanB: s.values.ichi_spanB[i], close_26_ago: bars[i - 26].c }, osc: [s.osc[i], ratingWord(s.osc[i])], ma: [s.ma[i], ratingWord(s.ma[i])], summary: [s.sum[i], ratingWord(s.sum[i])] });
   }
   if (sub === "signals") {
     // Registered studies S-G and S-H (design.md §9): signals on the point-in-time universe (--suite g, the default, or h).
