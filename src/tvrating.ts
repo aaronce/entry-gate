@@ -151,16 +151,15 @@ export function tvSeries(bars: Bar[]): TvSeries {
   for (let i = 19; i < n; i++) { let a = 0, b = 0; for (let j = i - 19; j <= i; j++) { a += c[j] * v[j]; b += v[j]; } if (b > 0) vw[i] = a / b; }
   put("vwma20", vw);
   { const w1 = wmaS(c, 4), w2 = wmaS(c, 9), diff = c.map((_, i) => 2 * w1[i] - w2[i]); put("hma9", wmaS(diff, 3)); }
-  // Ichimoku base line (26): votes only when conversion, cloud, price and the lagging comparison all agree
+  // Ichimoku base line (26): votes only on a conversion/base cross (calibrated on the panel; the exact platform rule is not published)
   const base = nan(n), conv = nan(n), spA = nan(n), spB = nan(n);
   for (let i = 51; i < n; i++) { base[i] = (hh(h, 26, i) + ll(l, 26, i)) / 2; conv[i] = (hh(h, 9, i) + ll(l, 9, i)) / 2; }
   for (let i = 77; i < n; i++) { spA[i] = (base[i - 26] + conv[i - 26]) / 2; spB[i] = (hh(h, 52, i - 26) + ll(l, 52, i - 26)) / 2; }
   val.ichimoku = base;
   val.ichi_conv = conv; val.ichi_spanA = spA; val.ichi_spanB = spB;
-  for (let i = 77; i < n; i++) {
-    // Four-part agreement: conversion vs base, the two spans, price vs the leading span, and price vs its close 26 sessions ago
-    vote.ichimoku[i] = conv[i] > base[i] && spA[i] > spB[i] && c[i] > spA[i] && c[i] > c[i - 26] ? 1
-      : conv[i] < base[i] && spA[i] < spB[i] && c[i] < spA[i] && c[i] < c[i - 26] ? -1 : 0;
+  for (let i = 78; i < n; i++) {
+    // The panel showed Neutral with price far below every Ichimoku line, so a level rule is wrong: vote only on a conversion/base cross
+    vote.ichimoku[i] = conv[i] > base[i] && conv[i - 1] <= base[i - 1] ? 1 : conv[i] < base[i] && conv[i - 1] >= base[i - 1] ? -1 : 0;
   }
 
   const osc = nan(n), ma = nan(n), sum = nan(n);

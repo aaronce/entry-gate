@@ -597,7 +597,8 @@ score). The service and the descriptive context fields stay, as a record of how 
 - **Calibration, before any outcome was looked at.** The replica was checked against a screenshot of the panel for one name on
   2026-12-03 (daily): all 11 oscillator values and 13 of 15 moving averages matched to the cent (the EMA200 differed by 2.5
   because a 400-bar fetch has not converged, and fetches in the study have longer history). Two votes disagreed and the rules for
-  Bull Bear Power and Ichimoku were changed to the platform's (Elder's rule; four-part Ichimoku agreement) so the panel
+  Bull Bear Power and Ichimoku were changed (Elder's rule; Ichimoku votes only on a conversion/base cross, because the panel
+  showed Neutral with price far below every Ichimoku line, so a level rule is wrong and the platform's exact rule is unpublished) so the panel
   tallies agree (Oscillators 1 sell, 9 neutral, 1 buy; Moving Averages 14 sell, 1 neutral, 0 buy; Summary 15, 10, 1).
   Calibration used only that panel, never returns.
 - **Signals (4, `signalsAtM`).** `tv_sum` (Summary vote mean), `tv_osc`, `tv_ma`, and `tv_sum_chg5` (Summary now minus five
