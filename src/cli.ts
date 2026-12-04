@@ -24,6 +24,7 @@ import { normaliseTicker, snapshot } from "./service.ts";
 import { isMain } from "./is-main.ts";
 import { parseInclude } from "./extras.ts";
 import { runScan, type BuyInput } from "./scan.ts";
+import { OSC_NAMES, MA_NAMES, ratingWord, tvSeries } from "./tvrating.ts";
 import { fetchShortVolume } from "./finra.ts";
 import { analyzeSignals, sigTicker, SUITE_G, SUITE_H, SUITE_I, SUITE_J, SUITE_K, SUITE_L, type SigRec } from "./signal-study.ts";
 import { summariseScan } from "./scan-stats.ts";
@@ -157,6 +158,15 @@ export async function main(argv = process.argv.slice(2)) {
     const buys: BuyInput[] = JSON.parse(fs.readFileSync(pos[0], "utf8"));
     const { scans, skipped } = await runScan(md, buys);
     return print({ params_version: PARAMS_VERSION, buys: buys.length, scanned: scans.length, skipped, forward_20: summariseScan(scans, "fwd"), to_date: summariseScan(scans, "now") });
+  }
+  if (sub === "tvcheck") {
+    // Calibration aid for study S-M: print the replicated TradingView panel for one ticker, to compare with a screenshot.
+    const { pos, f } = flags(rest);
+    const t = normaliseTicker(pos[0] ?? "");
+    const bars = (await md.dailyBars(t, 400)).filter((b) => typeof f["as-of"] !== "string" || day(b) <= f["as-of"]);
+    const s = tvSeries(bars), i = bars.length - 1;
+    const row = (names: readonly string[]) => Object.fromEntries(names.map((nm) => [nm, { value: Number(s.values[nm][i].toFixed(2)), vote: s.votes[nm][i] }]));
+    return print({ ticker: t, last_bar: day(bars[i]), close: bars[i].c, oscillators: row(OSC_NAMES), moving_averages: row(MA_NAMES), osc: [s.osc[i], ratingWord(s.osc[i])], ma: [s.ma[i], ratingWord(s.ma[i])], summary: [s.sum[i], ratingWord(s.sum[i])] });
   }
   if (sub === "signals") {
     // Registered studies S-G and S-H (design.md §9): signals on the point-in-time universe (--suite g, the default, or h).
