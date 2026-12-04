@@ -560,3 +560,24 @@ score). The service and the descriptive context fields stay, as a record of how 
   gate-score baseline is not counted again. Romano-Wolf and CSCV are over this suite's six rows only. Because each signal
   exists only for names with a recent event, the cross-section on a date is smaller than in the other studies; a date with
   fewer than 50 names is skipped, as in S-G, and the digest reports the date counts.
+
+### S-L: FINRA short sale volume (written 2026-12-04, before it was run)
+- **Why.** Every study so far used past price. Short sellers are informed about near-term returns (Boehmer, Jones and Zhang;
+  Diether, Lee and Werner), and FINRA publishes each day's short sale volume per symbol for free. Heavy shorting in a name
+  is a forward-looking expectation held by other participants, not a function of its own price path. This is the first
+  registered study of such a measure here.
+- **Question, data, sample, outcomes, statistic, decision rule.** Exactly S-G's, unchanged.
+- **Data (`src/finra.ts`, fixed here).** The daily files `FNSQshvol` and `FNYXshvol` (Nasdaq and NYSE trade reporting
+  facilities) from `cdn.finra.org/equity/regsho/daily`, summed per symbol, class shares mapped (`BF/B` to `BF.B`). These two
+  exist under one definition over the whole window; the consolidated file starts only in 2018-08. **Known limits, stated in
+  advance:** off-exchange volume only, short volume includes market-maker hedging and is not short interest, and a day with
+  no file (holiday) is simply missing. Symbols that never appear give NaN for every S-L signal.
+- **Signals (4, `signalsAtL`, fixed here).** Short volume over total volume of the two venues, summed over a window:
+  `svr_5` (last 5 sessions, at least 4 present), `svr_21` (last 21, at least 17), and `svr_abn_5`, `svr_abn_21`, each the
+  window ratio minus the mean of that name's daily ratios over the 252 sessions ending just before the window, divided by their
+  standard deviation (at least 200 days present).
+- **Predictions (from the papers; the test is two-sided).** All four negative: heavy shorting precedes underperformance. The
+  abnormal versions are the primary prediction, since the raw ratio differs structurally by name.
+- **Counting.** 4 signals by 3 outcomes = 12 new arms in `VARIANTS_TRIED` (hurdle 3.68 over all registered arms). The
+  gate-score baseline is not counted again. Romano-Wolf and CSCV are over this suite's five rows. The run fails loudly
+  (note `INCOMPLETE`) if any file fetch is exhausted by retries, and must not be interpreted then.

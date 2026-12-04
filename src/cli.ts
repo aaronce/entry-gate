@@ -24,7 +24,8 @@ import { normaliseTicker, snapshot } from "./service.ts";
 import { isMain } from "./is-main.ts";
 import { parseInclude } from "./extras.ts";
 import { runScan, type BuyInput } from "./scan.ts";
-import { analyzeSignals, sigTicker, SUITE_G, SUITE_H, SUITE_I, SUITE_J, SUITE_K, type SigRec } from "./signal-study.ts";
+import { fetchShortVolume } from "./finra.ts";
+import { analyzeSignals, sigTicker, SUITE_G, SUITE_H, SUITE_I, SUITE_J, SUITE_K, SUITE_L, type SigRec } from "./signal-study.ts";
 import { summariseScan } from "./scan-stats.ts";
 
 function loadEnv() {
@@ -49,7 +50,7 @@ function flags(argv: string[]) {
   return { pos, f };
 }
 
-const USAGE = "Usage: cli.ts snapshot TICKER... [--history] [--as-of YYYY-MM-DD] [--include timeframes,flow,book|all] | record '<json>' | report | scan BUYS.json | signals [TICKER...] [--suite g|h|i|j|k] [--years N] [--membership CSV] [--sectors JSON] [--test-from DATE] | study [TICKER...] [--years N] [--membership CSV] [--sectors JSON] [--test-from DATE] [--cap-bps N] | replay [TICKER...] [--years N] [--every N] [--membership CSV] [--sectors JSON] [--test-from DATE] [--fill-through-bps N] [--no-vix]";
+const USAGE = "Usage: cli.ts snapshot TICKER... [--history] [--as-of YYYY-MM-DD] [--include timeframes,flow,book|all] | record '<json>' | report | scan BUYS.json | signals [TICKER...] [--suite g|h|i|j|k|l] [--years N] [--membership CSV] [--sectors JSON] [--test-from DATE] | study [TICKER...] [--years N] [--membership CSV] [--sectors JSON] [--test-from DATE] [--cap-bps N] | replay [TICKER...] [--years N] [--every N] [--membership CSV] [--sectors JSON] [--test-from DATE] [--fill-through-bps N] [--no-vix]";
 
 export async function main(argv = process.argv.slice(2)) {
   loadEnv();
@@ -160,8 +161,8 @@ export async function main(argv = process.argv.slice(2)) {
   if (sub === "signals") {
     // Registered studies S-G and S-H (design.md §9): signals on the point-in-time universe (--suite g, the default, or h).
     const { pos, f } = flags(rest);
-    if (f.suite !== undefined && f.suite !== "g" && f.suite !== "h" && f.suite !== "i" && f.suite !== "j" && f.suite !== "k") throw new Error("--suite must be g, h, i, j or k");
-    const suite = f.suite === "h" ? SUITE_H : f.suite === "i" ? SUITE_I : f.suite === "j" ? SUITE_J : f.suite === "k" ? SUITE_K : SUITE_G;
+    if (f.suite !== undefined && f.suite !== "g" && f.suite !== "h" && f.suite !== "i" && f.suite !== "j" && f.suite !== "k" && f.suite !== "l") throw new Error("--suite must be g, h, i, j, k or l");
+    const suite = f.suite === "h" ? SUITE_H : f.suite === "i" ? SUITE_I : f.suite === "j" ? SUITE_J : f.suite === "k" ? SUITE_K : f.suite === "l" ? SUITE_L : SUITE_G;
     if (suite.id === "S-J" && typeof f.sectors !== "string") throw new Error("--suite j needs --sectors (sub-industry labels)");
     const held = new Map<string, Bar[]>(); // S-J only: theme baskets need every name's bars before any signal is built
     const years = Number(f.years ?? 9);
@@ -183,6 +184,12 @@ export async function main(argv = process.argv.slice(2)) {
       if (!sectorCloses.has(etf)) sectorCloses.set(etf, closesOf(await md.dailyBars(etf, sessions)));
       return sectorCloses.get(etf)!;
     };
+    let shortVol: Awaited<ReturnType<typeof fetchShortVolume>> | null = null;
+    if (suite.id === "S-L") {
+      const wanted = new Set(tickers);
+      shortVol = await fetchShortVolume(spyBars.map(day), wanted);
+      console.error(`[signals] short volume: ${shortVol.byTicker.size} symbols, ${shortVol.stats.missing_days} days without files, ${shortVol.stats.errors.length} fetch errors`);
+    }
     const all: SigRec[] = [];
     const coverage = { requested: tickers.length, studied: 0, no_bars: [] as string[], too_short: [] as string[], errors: [] as string[], dropped_gap: 0 };
     const t0 = Date.now();
@@ -193,7 +200,7 @@ export async function main(argv = process.argv.slice(2)) {
       if (bars.length === 0) { coverage.no_bars.push(t); continue; }
       if (bars.length <= 400) { coverage.too_short.push(t); continue; }
       if (suite.id === "S-J") { held.set(t, bars); continue; }
-      const { recs, dropped_gap } = sigTicker(t, bars, { spy, sector: await sectorFor(sectorOf.get(t)), spyIndex, sampleDates, isMember: spells ? (d) => isMemberOn(spells, t, d) : undefined }, suite);
+      const { recs, dropped_gap } = sigTicker(t, bars, { spy, sector: await sectorFor(sectorOf.get(t)), spyIndex, sampleDates, isMember: spells ? (d) => isMemberOn(spells, t, d) : undefined, short: shortVol?.byTicker.get(t) }, suite);
       if (recs.length) coverage.studied++;
       coverage.dropped_gap += dropped_gap;
       for (const r of recs) all.push(r);
@@ -210,6 +217,10 @@ export async function main(argv = process.argv.slice(2)) {
     }
     console.error(`[signals] ${tickers.length}/${tickers.length} tickers, ${all.length} decisions; analysing`);
     const notes: string[] = [];
+    if (shortVol) {
+      notes.push(`short volume: ${shortVol.byTicker.size} symbols matched, ${shortVol.stats.missing_days} of ${shortVol.stats.requested} days without a file.`);
+      if (shortVol.stats.errors.length) notes.push(`INCOMPLETE: ${shortVol.stats.errors.length} short-volume file fetches failed after retries; do not interpret this run. First: ${shortVol.stats.errors[0]}`);
+    }
     if (coverage.errors.length) notes.push(`INCOMPLETE: ${coverage.errors.length} of ${coverage.requested} tickers failed to fetch after retries; do not interpret this run.`);
     return print({ study: suite.id, params_version: PARAMS_VERSION, window: [windowFrom, windowTo], coverage, notes, ...analyzeSignals(all, testFrom, suite.names) });
   }

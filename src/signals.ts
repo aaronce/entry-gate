@@ -28,9 +28,12 @@ export interface SeriesPack {
   spyC: number[];
   sectorC: number[] | null;
   atr14: number[];
+  /** Short and total volume aligned to bars (NaN where a day has no record). Present only for study S-L. */
+  sv?: number[];
+  tv?: number[];
 }
 
-export function packSeries(bars: Bar[], spyC: number[], sectorC: number[] | null): SeriesPack {
+export function packSeries(bars: Bar[], spyC: number[], sectorC: number[] | null, shorts?: { sv: number[]; tv: number[] }): SeriesPack {
   const n = bars.length;
   const lr = new Array<number>(n).fill(NaN), on = new Array<number>(n).fill(NaN), id = new Array<number>(n).fill(NaN), sr = new Array<number>(n).fill(NaN);
   for (let k = 1; k < n; k++) {
@@ -39,7 +42,7 @@ export function packSeries(bars: Bar[], spyC: number[], sectorC: number[] | null
     id[k] = Math.log(bars[k].c / bars[k].o);
     sr[k] = Math.log(spyC[k] / spyC[k - 1]);
   }
-  return { bars, lr, on, id, sr, spyC, sectorC, atr14: atr(bars, 14) };
+  return { bars, lr, on, id, sr, spyC, sectorC, atr14: atr(bars, 14), sv: shorts?.sv, tv: shorts?.tv };
 }
 
 const sum = (a: number[], from: number, to: number) => { let s = 0; for (let k = from; k <= to; k++) s += a[k]; return s; };
@@ -298,5 +301,36 @@ export function signalsAtK(s: SeriesPack, t: number): Record<SignalNameK, number
   out.ret_since_event = Math.log(b[t].c / b[ev.k].c);
   out.runup_pre_window = since >= PRE_WINDOW_SESSIONS ? Math.log(b[t].c / b[t - 30].c) : NaN;
   out.event_vol_ratio = ev.volRatio;
+  return out;
+}
+
+
+// Registered study S-L (design.md §9): short sale volume ratio signals (see finra.ts). `sv` and `tv` of the pack carry the
+// daily short and total volume of the two off-exchange venues.
+export const SIGNAL_NAMES_L = ["svr_5", "svr_21", "svr_abn_5", "svr_abn_21"] as const;
+export type SignalNameL = (typeof SIGNAL_NAMES_L)[number];
+
+function svrWindow(sv: number[], tv: number[], from: number, to: number, minDays: number): number {
+  let a = 0, b = 0, n = 0;
+  for (let k = from; k <= to; k++) if (Number.isFinite(sv[k]) && Number.isFinite(tv[k]) && tv[k] > 0) { a += sv[k]; b += tv[k]; n++; }
+  return n >= minDays && b > 0 ? a / b : NaN;
+}
+
+/** Daily ratios over [from, to], mean and sample std, needing at least `minDays` of them. */
+function dailySvr(sv: number[], tv: number[], from: number, to: number, minDays: number): { mean: number; sd: number } | null {
+  const r: number[] = [];
+  for (let k = from; k <= to; k++) if (Number.isFinite(sv[k]) && Number.isFinite(tv[k]) && tv[k] > 0) r.push(sv[k] / tv[k]);
+  return r.length >= minDays ? { mean: mean(r), sd: std1(r) } : null;
+}
+
+export function signalsAtL(s: SeriesPack, t: number): Record<SignalNameL, number> {
+  const out = {} as Record<SignalNameL, number>;
+  if (!s.sv || !s.tv) { for (const n of SIGNAL_NAMES_L) out[n] = NaN; return out; }
+  const sv = s.sv, tv = s.tv;
+  out.svr_5 = svrWindow(sv, tv, t - 4, t, 4);
+  out.svr_21 = svrWindow(sv, tv, t - 20, t, 17);
+  const b5 = dailySvr(sv, tv, t - 256, t - 5, 200), b21 = dailySvr(sv, tv, t - 272, t - 21, 200);
+  out.svr_abn_5 = b5 && b5.sd > 0 ? (out.svr_5 - b5.mean) / b5.sd : NaN;
+  out.svr_abn_21 = b21 && b21.sd > 0 ? (out.svr_21 - b21.mean) / b21.sd : NaN;
   return out;
 }

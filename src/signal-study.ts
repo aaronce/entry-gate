@@ -3,7 +3,7 @@
 import { day, type Bar } from "./indicators.ts";
 import { contiguous, LOOKBACK_CHECK } from "./contiguity.ts";
 import { computeAnchors, evaluateWithAnchors, DEFAULT_PARAMS } from "./premium.ts";
-import { packSeries, signalsAt, signalsAtH, signalsAtI, signalsAtJ, signalsAtK, SIGNAL_NAMES, SIGNAL_NAMES_H, SIGNAL_NAMES_I, SIGNAL_NAMES_J, SIGNAL_NAMES_K, SIGNAL_WARMUP, type SeriesPack } from "./signals.ts";
+import { packSeries, signalsAt, signalsAtH, signalsAtI, signalsAtJ, signalsAtK, signalsAtL, SIGNAL_NAMES, SIGNAL_NAMES_H, SIGNAL_NAMES_I, SIGNAL_NAMES_J, SIGNAL_NAMES_K, SIGNAL_NAMES_L, SIGNAL_WARMUP, type SeriesPack } from "./signals.ts";
 import { spearman } from "./scan-stats.ts";
 import { TEST_FROM, tHurdle } from "./variants.ts";
 
@@ -15,7 +15,7 @@ export type SigName = string;
 export const SIGNALS_H = [...SIGNAL_NAMES_H, "gate_score"] as const;
 
 /** A registered signal suite: which numbers a decision record carries. `gate_score` (the baseline) is always the last name. */
-export interface Suite { id: "S-G" | "S-H" | "S-I" | "S-J" | "S-K"; names: readonly string[]; at: (s: SeriesPack, t: number) => Record<string, number> }
+export interface Suite { id: "S-G" | "S-H" | "S-I" | "S-J" | "S-K" | "S-L"; names: readonly string[]; at: (s: SeriesPack, t: number) => Record<string, number> }
 export const SUITE_G: Suite = { id: "S-G", names: SIGNALS, at: signalsAt };
 export const SIGNALS_I = [...SIGNAL_NAMES_I, "gate_score"] as const;
 export const SUITE_I: Suite = { id: "S-I", names: SIGNALS_I, at: signalsAtI };
@@ -23,6 +23,8 @@ export const SIGNALS_J = [...SIGNAL_NAMES_J, "gate_score"] as const;
 export const SUITE_J: Suite = { id: "S-J", names: SIGNALS_J, at: signalsAtJ };
 export const SIGNALS_K = [...SIGNAL_NAMES_K, "gate_score"] as const;
 export const SUITE_K: Suite = { id: "S-K", names: SIGNALS_K, at: signalsAtK };
+export const SIGNALS_L = [...SIGNAL_NAMES_L, "gate_score"] as const;
+export const SUITE_L: Suite = { id: "S-L", names: SIGNALS_L, at: signalsAtL };
 export const SUITE_H: Suite = { id: "S-H", names: SIGNALS_H, at: signalsAtH };
 export const OUTCOMES = ["ex20", "ex60", "tb20"] as const;
 export type OutcomeName = (typeof OUTCOMES)[number];
@@ -55,13 +57,16 @@ export interface SigInputs {
   isMember?: (date: string) => boolean;
   sampleDates: Set<string>;
   spyIndex: Map<string, number>;
+  /** S-L only: this ticker's daily short and total volume by date. */
+  short?: Map<string, { s: number; t: number }>;
 }
 
 export function sigTicker(ticker: string, bars: Bar[], inp: SigInputs, suite: Suite = SUITE_G): { recs: SigRec[]; dropped_gap: number } {
   const dates = bars.map(day);
   const spyC = dates.map((d) => inp.spy.get(d) ?? NaN);
   const secC = inp.sector ? dates.map((d) => inp.sector!.get(d) ?? NaN) : null;
-  const pack = packSeries(bars, spyC, secC);
+  const shorts = inp.short ? { sv: dates.map((d) => inp.short!.get(d)?.s ?? NaN), tv: dates.map((d) => inp.short!.get(d)?.t ?? NaN) } : undefined;
+  const pack = packSeries(bars, spyC, secC, shorts);
   const recs: SigRec[] = [];
   let dropped_gap = 0;
   for (let t = SIGNAL_WARMUP; t + SIG_H < bars.length; t++) {
