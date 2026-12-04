@@ -37,3 +37,4 @@
 - 2026-12-04 — Study S-L run (`docs/replays/2026-12-04-signals-l.md`): no candidate; signs match the prediction in train and test but the largest test |t| is 2.59 (60-day outcome 3.21) against 3.68.
 - 2026-12-04 — Study S-M registered (design.md §9) before any outcome run: a replica of the TradingView Technicals rating (`src/tvrating.ts`; panel-calibrated on one screenshot), four signals, 12 new arms; `tvcheck` and `signals --suite m`, workflow modes `tvcheck` and `signals-m`.
 - 2026-12-04 — Study S-M run (`docs/replays/2026-12-04-signals-m.md`): no candidate; the replicated Technicals rating has test IC 0.011 (t 0.90) against hurdle 3.69, and Strong sell entries lost no more often than Strong buy ones.
+- 2026-12-04 — `tvbuys` CLI: scores a caller's own list of buys with the replicated Technicals rating at the decision close and reports outcomes by rating word (descriptive; the caller supplies the list, nothing about any caller is stored here).

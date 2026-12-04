@@ -24,6 +24,7 @@ import { normaliseTicker, snapshot } from "./service.ts";
 import { isMain } from "./is-main.ts";
 import { parseInclude } from "./extras.ts";
 import { runScan, type BuyInput } from "./scan.ts";
+import { spearman } from "./scan-stats.ts";
 import { OSC_NAMES, MA_NAMES, ratingWord, tvSeries } from "./tvrating.ts";
 import { fetchShortVolume } from "./finra.ts";
 import { analyzeSignals, sigTicker, SUITE_G, SUITE_H, SUITE_I, SUITE_J, SUITE_K, SUITE_L, SUITE_M, type SigRec } from "./signal-study.ts";
@@ -158,6 +159,37 @@ export async function main(argv = process.argv.slice(2)) {
     const buys: BuyInput[] = JSON.parse(fs.readFileSync(pos[0], "utf8"));
     const { scans, skipped } = await runScan(md, buys);
     return print({ params_version: PARAMS_VERSION, buys: buys.length, scanned: scans.length, skipped, forward_20: summariseScan(scans, "fwd"), to_date: summariseScan(scans, "now") });
+  }
+  if (sub === "tvbuys") {
+    // Score a caller's own list of buys ([{ticker, date}] JSON) with the replicated rating at the decision close, and report
+    // outcomes: excess over SPY from the next open to 20 and 60 sessions (where they exist) and to the last bar.
+    const { pos } = flags(rest);
+    if (!pos[0]) throw new Error("tvbuys BUYS.json");
+    const buys: { ticker: string; date: string }[] = JSON.parse(fs.readFileSync(pos[0], "utf8"));
+    const spyB = await md.dailyBars("SPY", 900);
+    const spyIx = new Map(spyB.map((b, i) => [day(b), i] as const));
+    const rows: any[] = [];
+    for (const b of buys) {
+      const t = normaliseTicker(b.ticker);
+      const bars = await md.dailyBars(t, 900);
+      const i = bars.map(day).lastIndexOf(bars.map(day).filter((d) => d <= b.date).pop() ?? "");
+      if (i < 260 || i + 1 >= bars.length) { rows.push({ ticker: t, date: b.date, skipped: i < 260 ? "short history" : "no later bar" }); continue; }
+      const s = tvSeries(bars.slice(0, i + 1)), k = i;
+      const entry = bars[i + 1].o, sIx = spyIx.get(day(bars[i])), s0 = sIx === undefined ? NaN : spyB[sIx].c;
+      const ex = (h: number) => { const j = Math.min(i + h, bars.length - 1), sj = spyIx.get(day(bars[j])); return sj === undefined ? NaN : bars[j].c / entry - 1 - (spyB[sj].c / s0 - 1); };
+      const exn = (h: number) => (i + h < bars.length ? ex(h) : NaN);
+      rows.push({ ticker: t, date: b.date, close: bars[k].c, sum: s.sum[k], osc: s.osc[k], ma: s.ma[k], word: ratingWord(s.sum[k]), osc_votes: OSC_NAMES.map((nm) => s.votes[nm][k]), ex20: exn(20), ex60: exn(60), ex_now: ex(1e6), sessions_held: bars.length - 1 - i });
+    }
+    const ok = rows.filter((r) => Number.isFinite(r.sum) && Number.isFinite(r.ex_now));
+    const byWord = new Map<string, { n: number; loss: number; ex: number }>();
+    for (const r of ok) { const a = byWord.get(r.word) ?? { n: 0, loss: 0, ex: 0 }; a.n++; a.ex += r.ex_now; if (r.ex_now < 0) a.loss++; byWord.set(r.word, a); }
+    return print({
+      scored: ok.length, skipped: rows.length - ok.length,
+      by_rating: [...byWord.entries()].map(([w, a]) => ({ rating: w, n: a.n, losers: a.loss, mean_ex_to_date_pct: +((100 * a.ex) / a.n).toFixed(2) })),
+      spearman_sum_vs_ex_now: spearman(ok.map((r) => r.sum), ok.map((r) => r.ex_now)),
+      spearman_sum_vs_ex60: (() => { const h = ok.filter((r) => Number.isFinite(r.ex60)); return { ...spearman(h.map((r) => r.sum), h.map((r) => r.ex60)), n_with_60: h.length }; })(),
+      rows,
+    });
   }
   if (sub === "tvcheck") {
     // Calibration aid for study S-M: print the replicated TradingView panel for one ticker, to compare with a screenshot.
