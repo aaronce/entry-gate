@@ -15,6 +15,17 @@ never the trading API. On top of that it has a small HTTP API.
 > test. Results and the rules applied: [`docs/replays/2026-11-29-study.md`](docs/replays/2026-11-29-study.md); design and
 > predictions: [`docs/design.md`](docs/design.md) section 9. The service still runs and the code is kept as a record;
 > do not act on its verdicts. `replay` and `study` reproduce the results.
+>
+> **Update 2026-12-04: nothing held up in the follow-up work either.** Studies S-G to S-M tested about 57 further
+> indicators on the same point-in-time panel (2016-2026, about 144,000 train and 92,000 test decisions, a hurdle that
+> rose from 3.56 to 3.69 as arms were registered): literature signals, trend and drawdown, market-state and co-movement,
+> sub-industry themes, an earnings-cycle proxy, FINRA short sale volume, and a replica of a charting platform's Technicals
+> rating. **No signal met the pre-registered rule** (a hurdle |t| in both train and test with the same sign, and a
+> Romano-Wolf p under 0.05). The closest, FINRA short sale volume, kept its predicted sign in both periods but peaked at
+> test |t| 2.59 against 3.68. A Sell or Strong Sell rating on the platform replica was followed by losing 60-day entries no
+> more often than a Strong Buy rating. Results: [`docs/replays/`](docs/replays/) (`2026-12-04-signals-*.md`); design
+> and predictions: [`docs/design.md`](docs/design.md) section 9. Treat the gate score as having no demonstrated value for
+> deciding when to enter.
 
 ## Quick start
 

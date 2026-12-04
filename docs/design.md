@@ -609,3 +609,9 @@ score). The service and the descriptive context fields stay, as a record of how 
   so the test is two-sided. The rating-bucket table (Strong sell to Strong buy, mean excess return and share of 60-day losers,
   train and test) is descriptive and not a test.
 - **Counting.** 4 signals by 3 outcomes = 12 new arms in `VARIANTS_TRIED`. The gate-score baseline is not counted again.
+
+### Status after S-G to S-M (2026-12-04)
+None of the registered follow-up studies produced a candidate under the rule in section 7. The score, the verdict and the
+entry zone remain uncalibrated and unvalidated; no component has demonstrated entry-timing value. The closest result (S-L,
+FINRA short sale volume: predicted sign in both periods, test |t| 2.59 against a hurdle of 3.68) is a hypothesis for a new
+registered study, not a finding. Do not wire any verdict into a buy decision.
