@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: replay = the indicator replay; study = the registered studies S-D, S-C, S-E; signals = S-G literature signals, signals-h = S-H trend and drawdown signals, signals-i = S-I market-state and co-movement signals, signals-j = S-J sub-industry theme signals, signals-k = S-K earnings-cycle proxy, signals-l = S-L FINRA short sale volume, signals-m = S-M TradingView technicals replica, tvcheck = print the replicated TradingView panel for the tickers given (design.md section 9)
+        description: replay = the indicator replay; study = the registered studies S-D, S-C, S-E; signals = S-G literature signals, signals-h = S-H trend and drawdown signals, signals-i = S-I market-state and co-movement signals, signals-j = S-J sub-industry theme signals, signals-k = S-K earnings-cycle proxy, signals-l = S-L FINRA short sale volume, signals-m = S-M TradingView technicals replica (design.md section 9)
         type: choice
-        options: [replay, study, signals, signals-h, signals-i, signals-j, signals-k, signals-l, signals-m, tvcheck]
+        options: [replay, study, signals, signals-h, signals-i, signals-j, signals-k, signals-l, signals-m]
         default: replay
       years:
         description: Years of history (Alpaca bars start in 2016)
@@ -196,18 +196,6 @@ jobs:
             --membership universe/sp500_membership.csv \
             --sectors universe/sp500-members.json \
             --years "$YEARS" > signals.json
-
-      - name: TradingView panel check
-        if: inputs.mode == 'tvcheck'
-        env:
-          ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
-          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
-          ALPACA_DATA_FEED: sip
-          TICKERS: ${{ inputs.tickers }}
-        run: |
-          set -o pipefail
-          # shellcheck disable=SC2086 # TICKERS is validated above and intentionally word-split
-          node src/cli.ts tvcheck $TICKERS | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Replay
         if: inputs.mode == 'replay'
