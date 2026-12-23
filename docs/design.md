@@ -705,3 +705,4 @@ registered study, not a finding. Do not wire any verdict into a buy decision.
   split, and the share of events with no filing found.
 - **Limits.** The release can reach the market before the 8-K is accepted; a press release without a timely 8-K is missed;
   companies with no SEC match are missing.
+- **Result (2026-12-23).** Both fail. `docs/replays/2026-12-23-signals-q.md`.
