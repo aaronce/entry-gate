@@ -39,3 +39,4 @@
 - 2026-12-04 — Study S-M run (`docs/replays/2026-12-04-signals-m.md`): no candidate; the replicated Technicals rating has test IC 0.011 (t 0.90) against hurdle 3.69, and Strong sell entries lost no more often than Strong buy ones.
 - 2026-12-04 — `tvbuys` CLI: scores a caller's own list of buys with the replicated Technicals rating at the decision close and reports outcomes by rating word (descriptive; the caller supplies the list, nothing about any caller is stored here).
 - 2026-12-04 — Recorded that none of the S-G to S-M results held: no candidate in any study; README status and design.md updated.
+- 2026-12-23 — Study S-N registered (design.md §9) before any model fit: LightGBM dip forecast as the limit price, 3 arms (`research/ml-entry/`). Research only; nothing feeds the score.

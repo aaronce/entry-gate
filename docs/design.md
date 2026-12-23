@@ -615,3 +615,29 @@ None of the registered follow-up studies produced a candidate under the rule in 
 entry zone remain uncalibrated and unvalidated; no component has demonstrated entry-timing value. The closest result (S-L,
 FINRA short sale volume: predicted sign in both periods, test |t| 2.59 against a hurdle of 3.68) is a hypothesis for a new
 registered study, not a finding. Do not wire any verdict into a buy decision.
+
+### S-N: a learned dip forecast as the limit price (LightGBM) (written 2026-12-23, before any model was fitted)
+- **Question.** At a decision day's close, is a 20-session limit placed from a LightGBM forecast of the coming dip better
+  than buying at the next open? And is it better than limits that carry no name-specific forecast?
+- **Data.** Point-in-time S&P 500, Alpaca SIP daily bars (`adjustment=all`), 2016 on. Decisions every 5th SPY session,
+  members only, contiguity rule, at least 60 prior bars.
+- **Model.** Target: `(close[t] - lowest low over t+1..t+20) / ATR14`, floored at 0. ATR14 is the gate's own anchor.
+  LightGBM quantile regression on price, volume, SPY and sector inputs known at the close of t
+  (`research/ml-entry/features.py`). Settings are fixed in `research/ml-entry/model.py`; nothing is searched. Average of
+  5 seeds. Limit = `close[t] - predicted depth x ATR14`.
+- **Arms (3).** Quantile 0.50 is the primary. 0.25 (shallower) and 0.75 (deeper) are reported and cannot pass on their own.
+- **Training.** Years 2019 to 2022 are each predicted by a model fitted on decisions whose 20-session window closed before
+  that year. Everything from `TEST_FROM` on is predicted by one model fitted only on windows closed before `TEST_FROM`.
+- **Controls, per quantile.** *Constant depth:* the training set's quantile of the same target, one number for every
+  name, so it is volatility scaling alone. *Permuted depth:* the model's own depths shuffled across the names of the same
+  decision date (seeded), so depth distribution and market timing are kept and only the name-specific part is removed.
+- **Scoring.** `replay.ts` `scoreDecision`, 10 bps trade-through fills, chase at the next open if unfilled, 60-session
+  horizon, money in SPY while waiting. The wait arm is charged 5 bps per decision for the SPY round trip in the
+  against-buy-now comparison only. Statistic: the daily calendar-time paired series, Newey-West t.
+- **Pass rule (primary arm).** In the test period all three mean differences (model minus buy-now, minus constant depth,
+  minus permuted depth) are positive with t at or above the hurdle from `tHurdle()`, and all three are positive in
+  2019 to 2022. Anything else is a fail.
+- **Reported either way.** Fill rates, mean depth, pinball loss of the model against the constant, results by year, the
+  skip variant, and input importance. A better pinball loss with no edge is a fail.
+- **What a pass would mean.** A lead only: the test period has been read by many earlier studies here. Next would be
+  forward shadow logging. Nothing is wired into the score, verdict or entry zone by this study.

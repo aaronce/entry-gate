@@ -32,6 +32,7 @@ export const VARIANTS_TRIED: readonly Variant[] = [
   { id: "s-k-earnings-proxy", date: "2026-12-04", note: "S-K: 5 earnings-cycle signals from a gap-and-volume event proxy (sessions since the last event, event gap in ATRs, return since the event, run-up inside the expected pre-announcement window, event volume ratio), each against the same 3 outcomes; the gate score is re-run as a baseline and not counted again", arms: 15 },
   { id: "s-l-short-volume", date: "2026-12-04", note: "S-L: 4 short sale volume ratio signals (5- and 21-session ratio of off-exchange short volume to total, and each as a z-score against the name's own prior 252 sessions), each against the same 3 outcomes; the gate score is re-run as a baseline and not counted again", arms: 12 },
   { id: "s-m-tradingview-technicals", date: "2026-12-04", note: "S-M: 4 signals from a replica of the TradingView Technicals rating on daily bars (summary, oscillators and moving-average vote averages, and the 5-session change of the summary), each against the same 3 outcomes; the gate score is re-run as a baseline and not counted again", arms: 12 },
+  { id: "s-n-dip-forecast", date: "2026-12-23", note: "S-N: LightGBM quantile forecast of the 20-session dip as the limit price, quantiles 0.25 / 0.50 (primary) / 0.75, against buy-now, a constant-depth limit and the same depths permuted across names", arms: 3 },
 ];
 
 /** Untouched test period: replays report it separately; nothing may be tuned on it (design.md §7). */
