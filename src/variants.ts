@@ -35,6 +35,7 @@ export const VARIANTS_TRIED: readonly Variant[] = [
   { id: "s-n-dip-forecast", date: "2026-12-23", note: "S-N: LightGBM quantile forecast of the 20-session dip as the limit price, quantiles 0.25 / 0.50 (primary) / 0.75, against buy-now, a constant-depth limit and the same depths permuted across names", arms: 3 },
   { id: "s-o-entry-ranking", date: "2026-12-23", note: "S-O: LightGBM ranking of entries by 60-session excess return over SPY, top 30% of each date against the rest, with volatility-only and shuffled-target controls", arms: 1 },
   { id: "s-p-exit-rules", date: "2026-12-23", note: "S-P: weekly sell-into-SPY rules on held members (LightGBM bottom 20%, 3-ATR trailing stop, below the 200-day average), 20 sessions, with volatility and shuffled-target controls", arms: 3 },
+  { id: "s-q-earnings-reaction", date: "2026-12-23", note: "S-Q: 3-session member-relative reaction to an 8-K item 2.02 filing, top fifth as an entry and bottom fifth as an exit against the average member", arms: 2 },
 ];
 
 /** Untouched test period: replays report it separately; nothing may be tuned on it (design.md §7). */

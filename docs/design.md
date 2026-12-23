@@ -682,3 +682,26 @@ registered study, not a finding. Do not wire any verdict into a buy decision.
 - **Limits.** A name whose bars stop within 20 sessions is missing, so collapses and takeovers that end trading are
   under-counted; tax and the holder's own entry price are not modelled.
 - **Result (2026-12-23).** All three fail. `docs/replays/2026-12-23-signals-p.md`.
+
+### S-Q: the price reaction to an earnings release (written 2026-12-23, before any filing was joined to a return)
+- **Question.** Do members with the strongest reaction to their results go on to beat the average member (entry), and do
+  those with the weakest go on to lag it (exit)?
+- **Events.** SEC 8-K (not 8-K/A) with item 2.02, from EDGAR's acceptance time; the first per company in any 45 days;
+  the company a point-in-time member on the reaction session. Delisted companies are mapped to their SEC id by name.
+- **Reaction session R.** Accepted before 16:00 New York time on a session: that session (09:30 to 16:00 is flagged and
+  kept). At or after 16:00, or on a non-session day: the next session.
+- **Signal.** Stock return from the close of R-1 to the close of R+1, minus the average member's over the same days.
+  Top (entry) and bottom (exit) fifth are cut at the 80th and 20th percentile of all reactions in the previous calendar
+  quarter.
+- **Trade and scoring.** Decision at the close of R+1, in at the next open (the research report said "buy at the close of
+  the day after"; the next open is this repo's convention and is what can be acted on). `replay.ts` `scoreDecision` with
+  an equal-weight index of the current members as the benchmark. Horizon 60 sessions is primary, 20 is reported.
+- **Costs.** 20 bps a round trip, charged on the first day, in both arms.
+- **Statistic.** Daily calendar-time series over the open events (entry: stock minus index; exit: index minus stock),
+  Newey-West t. A second t across calendar quarters of entry is reported.
+- **Arms (2)**: entry and exit, each judged alone. **Pass:** at 60 sessions the test period's mean is positive with t at or
+  above `tHurdle()`, and the mean in 2016 to 2022 is positive. Anything else is a fail.
+- **Reported either way.** Events per year, coverage of members, results by fifth and by year, pre-market / after-close
+  split, and the share of events with no filing found.
+- **Limits.** The release can reach the market before the 8-K is accepted; a press release without a timely 8-K is missed;
+  companies with no SEC match are missing.

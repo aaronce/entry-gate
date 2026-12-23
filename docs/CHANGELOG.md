@@ -45,3 +45,4 @@
 - 2026-12-23 — Study S-O run (`docs/replays/2026-12-23-signals-o.md`): fail; picks beat non-picks below the hurdle and did no better than a volatility ranking from 2023.
 - 2026-12-23 — Study S-P registered (design.md §9) before any outcome: three sell-into-SPY rules, 3 arms.
 - 2026-12-23 — Study S-P run (`docs/replays/2026-12-23-signals-p.md`): no sell rule passed.
+- 2026-12-23 — Study S-Q registered (design.md §9) before any filing was joined to a return: earnings reaction, 2 arms.
