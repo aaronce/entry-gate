@@ -47,3 +47,4 @@
 - 2026-12-23 — Study S-P run (`docs/replays/2026-12-23-signals-p.md`): no sell rule passed.
 - 2026-12-23 — Study S-Q registered (design.md §9) before any filing was joined to a return: earnings reaction, 2 arms.
 - 2026-12-23 — Study S-Q run (`docs/replays/2026-12-23-signals-q.md`): both arms fail.
+- 2026-12-23 — README status note covers studies S-N to S-Q.

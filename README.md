@@ -26,6 +26,16 @@ never the trading API. On top of that it has a small HTTP API.
 > more often than a Strong Buy rating. Results: [`docs/replays/`](docs/replays/) (`2026-12-04-signals-*.md`); design
 > and predictions: [`docs/design.md`](docs/design.md) section 9. Treat the gate score as having no demonstrated value for
 > deciding when to enter.
+>
+> **Update 2026-12-23: machine learning, sell rules and earnings reactions failed too.** Four more registered studies, each
+> with its rule committed before the run, none passing:
+> - **S-N:** a LightGBM forecast of the coming dip, used as the limit price. It forecast worse than a single constant.
+> - **S-O:** a LightGBM ranking of entries. It ranked faintly, short of the hurdle, and from 2023 no better than sorting by volatility.
+> - **S-P:** three rules for selling a held name into SPY (LightGBM, a trailing stop, the 200-day average).
+> - **S-Q:** the price reaction to an earnings release, as an entry and as an exit.
+>
+> Results: [`docs/replays/`](docs/replays/) (`2026-12-23-signals-*.md`). Use the service as information only. Analyst
+> estimate revisions are untested: that needs estimates saved from now on.
 
 ## Quick start
 
