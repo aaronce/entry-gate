@@ -615,3 +615,94 @@ None of the registered follow-up studies produced a candidate under the rule in 
 entry zone remain uncalibrated and unvalidated; no component has demonstrated entry-timing value. The closest result (S-L,
 FINRA short sale volume: predicted sign in both periods, test |t| 2.59 against a hurdle of 3.68) is a hypothesis for a new
 registered study, not a finding. Do not wire any verdict into a buy decision.
+
+### S-N: a learned dip forecast as the limit price (LightGBM) (written 2026-12-23, before any model was fitted)
+- **Question.** At a decision day's close, is a 20-session limit placed from a LightGBM forecast of the coming dip better
+  than buying at the next open? And is it better than limits that carry no name-specific forecast?
+- **Data.** Point-in-time S&P 500, Alpaca SIP daily bars (`adjustment=all`), 2016 on. Decisions every 5th SPY session,
+  members only, contiguity rule, at least 60 prior bars.
+- **Model.** Target: `(close[t] - lowest low over t+1..t+20) / ATR14`, floored at 0. ATR14 is the gate's own anchor.
+  LightGBM quantile regression on price, volume, SPY and sector inputs known at the close of t
+  (`research/ml-entry/features.py`). Settings are fixed in `research/ml-entry/model.py`; nothing is searched. Average of
+  5 seeds. Limit = `close[t] - predicted depth x ATR14`.
+- **Arms (3).** Quantile 0.50 is the primary. 0.25 (shallower) and 0.75 (deeper) are reported and cannot pass on their own.
+- **Training.** Years 2019 to 2022 are each predicted by a model fitted on decisions whose 20-session window closed before
+  that year. Everything from `TEST_FROM` on is predicted by one model fitted only on windows closed before `TEST_FROM`.
+- **Controls, per quantile.** *Constant depth:* the training set's quantile of the same target, one number for every
+  name, so it is volatility scaling alone. *Permuted depth:* the model's own depths shuffled across the names of the same
+  decision date (seeded), so depth distribution and market timing are kept and only the name-specific part is removed.
+- **Scoring.** `replay.ts` `scoreDecision`, 10 bps trade-through fills, chase at the next open if unfilled, 60-session
+  horizon, money in SPY while waiting. The wait arm is charged 5 bps per decision for the SPY round trip in the
+  against-buy-now comparison only. Statistic: the daily calendar-time paired series, Newey-West t.
+- **Pass rule (primary arm).** In the test period all three mean differences (model minus buy-now, minus constant depth,
+  minus permuted depth) are positive with t at or above the hurdle from `tHurdle()`, and all three are positive in
+  2019 to 2022. Anything else is a fail.
+- **Reported either way.** Fill rates, mean depth, pinball loss of the model against the constant, results by year, the
+  skip variant, and input importance. A better pinball loss with no edge is a fail.
+- **What a pass would mean.** A lead only: the test period has been read by many earlier studies here. Next would be
+  forward shadow logging. Nothing is wired into the score, verdict or entry zone by this study.
+- **Result (2026-12-23).** Fail. `docs/replays/2026-12-23-signals-n.md`.
+
+### S-O: a learned entry ranking (LightGBM) (written 2026-12-23, after S-N, before this model was fitted)
+- **Question.** Do the entries a LightGBM model ranks highest go on to beat the other entries of the same date?
+- **Data, inputs, settings, folds.** As S-N (same decisions, `features.py`, tree settings, 5 seeds, years 2019 to 2022 walk
+  forward, one model for everything from `TEST_FROM`), except that training windows must have closed 60 sessions ahead
+  and the objective is squared error. No input or setting was changed after seeing S-N.
+- **Target (1 arm).** The decision's percentile rank, within its date, of `scoreDecision` excess over SPY at 60 sessions.
+- **Selection.** On each date, the top 30% of predictions ("picks") against the other 70%.
+- **Controls.** *Volatility:* the top 30% by ATR14 / close. *Shuffled:* the same model trained on targets shuffled within
+  each date.
+- **Statistic.** Daily calendar-time series: each day, the mean daily return of the open picks (bought at the next open,
+  held 60 sessions) minus that of the open non-picks; Newey-West t.
+- **Pass rule.** In the test period all three are positive with t at or above `tHurdle()`: picks minus non-picks, and that
+  series minus the same series for each control. All three are positive in 2019 to 2022, and in both periods the picks'
+  mean 60-session excess over SPY, less 5 bps, is above zero. Anything else is a fail.
+- **Reported either way.** Mean excess and loss rate of picks and non-picks, excess by prediction decile, mean within-date
+  rank correlation, results by year, input importance.
+- **Limits.** A decision needs 60 later bars, so names that stop trading inside the window are missing. A pass would be a
+  lead for forward shadow logging only.
+- **Result (2026-12-23).** Fail. `docs/replays/2026-12-23-signals-o.md`.
+
+### S-P: sell into SPY, or keep holding (written 2026-12-23, after S-N and S-O, before any outcome was computed)
+- **Question.** At a weekly check on a held name, does selling at the next open and holding SPY instead beat keeping it
+  for the next 20 sessions?
+- **Population.** Every point-in-time member on every 5th SPY session, as if held. Contiguity rule, at least 60 prior
+  bars, 20 later bars.
+- **Sell rules (3 arms).** *Model:* the 20% of each date with the lowest LightGBM predicted rank of 20-session excess
+  over SPY (`scoreDecision` excess; inputs, settings, seeds, folds as S-O with a 20-session purge). *Trailing stop:* close
+  below the highest close of the last 60 sessions minus 3 ATR14. *Trend:* close below the 200-day average.
+- **Controls for the model.** The same 20% share chosen by highest ATR14 / close, and by the model trained on targets
+  shuffled within date.
+- **Statistics.** Daily calendar-time series over each decision's next 20 sessions, Newey-West t. *Gain:* SPY minus the
+  stock over the flagged names, less 10 bps a sale. *Separation:* mean stock return of the names not flagged minus that
+  of the flagged names.
+- **Pass rule (each arm judged alone).** In the test period gain and separation are positive with t at or above
+  `tHurdle()`, and both are positive in 2019 to 2022. The model must also beat both controls' separation with t at or
+  above the hurdle in the test period and be above them in 2019 to 2022.
+- **Limits.** A name whose bars stop within 20 sessions is missing, so collapses and takeovers that end trading are
+  under-counted; tax and the holder's own entry price are not modelled.
+- **Result (2026-12-23).** All three fail. `docs/replays/2026-12-23-signals-p.md`.
+
+### S-Q: the price reaction to an earnings release (written 2026-12-23, before any filing was joined to a return)
+- **Question.** Do members with the strongest reaction to their results go on to beat the average member (entry), and do
+  those with the weakest go on to lag it (exit)?
+- **Events.** SEC 8-K (not 8-K/A) with item 2.02, from EDGAR's acceptance time; the first per company in any 45 days;
+  the company a point-in-time member on the reaction session. Delisted companies are mapped to their SEC id by name.
+- **Reaction session R.** Accepted before 16:00 New York time on a session: that session (09:30 to 16:00 is flagged and
+  kept). At or after 16:00, or on a non-session day: the next session.
+- **Signal.** Stock return from the close of R-1 to the close of R+1, minus the average member's over the same days.
+  Top (entry) and bottom (exit) fifth are cut at the 80th and 20th percentile of all reactions in the previous calendar
+  quarter.
+- **Trade and scoring.** Decision at the close of R+1, in at the next open (the research report said "buy at the close of
+  the day after"; the next open is this repo's convention and is what can be acted on). `replay.ts` `scoreDecision` with
+  an equal-weight index of the current members as the benchmark. Horizon 60 sessions is primary, 20 is reported.
+- **Costs.** 20 bps a round trip, charged on the first day, in both arms.
+- **Statistic.** Daily calendar-time series over the open events (entry: stock minus index; exit: index minus stock),
+  Newey-West t. A second t across calendar quarters of entry is reported.
+- **Arms (2)**: entry and exit, each judged alone. **Pass:** at 60 sessions the test period's mean is positive with t at or
+  above `tHurdle()`, and the mean in 2016 to 2022 is positive. Anything else is a fail.
+- **Reported either way.** Events per year, coverage of members, results by fifth and by year, pre-market / after-close
+  split, and the share of events with no filing found.
+- **Limits.** The release can reach the market before the 8-K is accepted; a press release without a timely 8-K is missed;
+  companies with no SEC match are missing.
+- **Result (2026-12-23).** Both fail. `docs/replays/2026-12-23-signals-q.md`.
