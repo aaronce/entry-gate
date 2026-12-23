@@ -661,3 +661,4 @@ registered study, not a finding. Do not wire any verdict into a buy decision.
   rank correlation, results by year, input importance.
 - **Limits.** A decision needs 60 later bars, so names that stop trading inside the window are missing. A pass would be a
   lead for forward shadow logging only.
+- **Result (2026-12-23).** Fail. `docs/replays/2026-12-23-signals-o.md`.
