@@ -1,4 +1,4 @@
-# S-N and S-O: LightGBM entry tests (research only; both failed)
+# S-N, S-O, S-P: LightGBM entry and exit tests (research only; all failed)
 
 Rules: `docs/design.md` §9 S-N, S-O. Results: `docs/replays/2026-12-23-signals-n.md`, `-o.md`. Nothing here feeds the service.
 
@@ -12,3 +12,6 @@ From the repository root (Node ≥ 22.18, Alpaca data keys in the environment):
     node research/ml-entry/score.ts
     python3 research/ml-entry/rank.py          # S-O
     node research/ml-entry/rank-score.ts
+    node research/ml-entry/exit-export.ts      # S-P
+    python3 research/ml-entry/exit.py
+    node research/ml-entry/exit-score.ts

@@ -681,3 +681,4 @@ registered study, not a finding. Do not wire any verdict into a buy decision.
   above the hurdle in the test period and be above them in 2019 to 2022.
 - **Limits.** A name whose bars stop within 20 sessions is missing, so collapses and takeovers that end trading are
   under-counted; tax and the holder's own entry price are not modelled.
+- **Result (2026-12-23).** All three fail. `docs/replays/2026-12-23-signals-p.md`.
