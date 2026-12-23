@@ -642,3 +642,22 @@ registered study, not a finding. Do not wire any verdict into a buy decision.
 - **What a pass would mean.** A lead only: the test period has been read by many earlier studies here. Next would be
   forward shadow logging. Nothing is wired into the score, verdict or entry zone by this study.
 - **Result (2026-12-23).** Fail. `docs/replays/2026-12-23-signals-n.md`.
+
+### S-O: a learned entry ranking (LightGBM) (written 2026-12-23, after S-N, before this model was fitted)
+- **Question.** Do the entries a LightGBM model ranks highest go on to beat the other entries of the same date?
+- **Data, inputs, settings, folds.** As S-N (same decisions, `features.py`, tree settings, 5 seeds, years 2019 to 2022 walk
+  forward, one model for everything from `TEST_FROM`), except that training windows must have closed 60 sessions ahead
+  and the objective is squared error. No input or setting was changed after seeing S-N.
+- **Target (1 arm).** The decision's percentile rank, within its date, of `scoreDecision` excess over SPY at 60 sessions.
+- **Selection.** On each date, the top 30% of predictions ("picks") against the other 70%.
+- **Controls.** *Volatility:* the top 30% by ATR14 / close. *Shuffled:* the same model trained on targets shuffled within
+  each date.
+- **Statistic.** Daily calendar-time series: each day, the mean daily return of the open picks (bought at the next open,
+  held 60 sessions) minus that of the open non-picks; Newey-West t.
+- **Pass rule.** In the test period all three are positive with t at or above `tHurdle()`: picks minus non-picks, and that
+  series minus the same series for each control. All three are positive in 2019 to 2022, and in both periods the picks'
+  mean 60-session excess over SPY, less 5 bps, is above zero. Anything else is a fail.
+- **Reported either way.** Mean excess and loss rate of picks and non-picks, excess by prediction decile, mean within-date
+  rank correlation, results by year, input importance.
+- **Limits.** A decision needs 60 later bars, so names that stop trading inside the window are missing. A pass would be a
+  lead for forward shadow logging only.

@@ -33,6 +33,7 @@ export const VARIANTS_TRIED: readonly Variant[] = [
   { id: "s-l-short-volume", date: "2026-12-04", note: "S-L: 4 short sale volume ratio signals (5- and 21-session ratio of off-exchange short volume to total, and each as a z-score against the name's own prior 252 sessions), each against the same 3 outcomes; the gate score is re-run as a baseline and not counted again", arms: 12 },
   { id: "s-m-tradingview-technicals", date: "2026-12-04", note: "S-M: 4 signals from a replica of the TradingView Technicals rating on daily bars (summary, oscillators and moving-average vote averages, and the 5-session change of the summary), each against the same 3 outcomes; the gate score is re-run as a baseline and not counted again", arms: 12 },
   { id: "s-n-dip-forecast", date: "2026-12-23", note: "S-N: LightGBM quantile forecast of the 20-session dip as the limit price, quantiles 0.25 / 0.50 (primary) / 0.75, against buy-now, a constant-depth limit and the same depths permuted across names", arms: 3 },
+  { id: "s-o-entry-ranking", date: "2026-12-23", note: "S-O: LightGBM ranking of entries by 60-session excess return over SPY, top 30% of each date against the rest, with volatility-only and shuffled-target controls", arms: 1 },
 ];
 
 /** Untouched test period: replays report it separately; nothing may be tuned on it (design.md §7). */
