@@ -40,3 +40,4 @@
 - 2026-12-04 — `tvbuys` CLI: scores a caller's own list of buys with the replicated Technicals rating at the decision close and reports outcomes by rating word (descriptive; the caller supplies the list, nothing about any caller is stored here).
 - 2026-12-04 — Recorded that none of the S-G to S-M results held: no candidate in any study; README status and design.md updated.
 - 2026-12-23 — Study S-N registered (design.md §9) before any model fit: LightGBM dip forecast as the limit price, 3 arms (`research/ml-entry/`). Research only; nothing feeds the score.
+- 2026-12-23 — Study S-N run (`docs/replays/2026-12-23-signals-n.md`): fail; the LightGBM dip forecast was worse than a constant and the median arm reached no hurdle.

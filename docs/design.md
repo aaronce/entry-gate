@@ -641,3 +641,4 @@ registered study, not a finding. Do not wire any verdict into a buy decision.
   skip variant, and input importance. A better pinball loss with no edge is a fail.
 - **What a pass would mean.** A lead only: the test period has been read by many earlier studies here. Next would be
   forward shadow logging. Nothing is wired into the score, verdict or entry zone by this study.
+- **Result (2026-12-23).** Fail. `docs/replays/2026-12-23-signals-n.md`.
