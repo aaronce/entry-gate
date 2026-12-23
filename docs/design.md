@@ -662,3 +662,22 @@ registered study, not a finding. Do not wire any verdict into a buy decision.
 - **Limits.** A decision needs 60 later bars, so names that stop trading inside the window are missing. A pass would be a
   lead for forward shadow logging only.
 - **Result (2026-12-23).** Fail. `docs/replays/2026-12-23-signals-o.md`.
+
+### S-P: sell into SPY, or keep holding (written 2026-12-23, after S-N and S-O, before any outcome was computed)
+- **Question.** At a weekly check on a held name, does selling at the next open and holding SPY instead beat keeping it
+  for the next 20 sessions?
+- **Population.** Every point-in-time member on every 5th SPY session, as if held. Contiguity rule, at least 60 prior
+  bars, 20 later bars.
+- **Sell rules (3 arms).** *Model:* the 20% of each date with the lowest LightGBM predicted rank of 20-session excess
+  over SPY (`scoreDecision` excess; inputs, settings, seeds, folds as S-O with a 20-session purge). *Trailing stop:* close
+  below the highest close of the last 60 sessions minus 3 ATR14. *Trend:* close below the 200-day average.
+- **Controls for the model.** The same 20% share chosen by highest ATR14 / close, and by the model trained on targets
+  shuffled within date.
+- **Statistics.** Daily calendar-time series over each decision's next 20 sessions, Newey-West t. *Gain:* SPY minus the
+  stock over the flagged names, less 10 bps a sale. *Separation:* mean stock return of the names not flagged minus that
+  of the flagged names.
+- **Pass rule (each arm judged alone).** In the test period gain and separation are positive with t at or above
+  `tHurdle()`, and both are positive in 2019 to 2022. The model must also beat both controls' separation with t at or
+  above the hurdle in the test period and be above them in 2019 to 2022.
+- **Limits.** A name whose bars stop within 20 sessions is missing, so collapses and takeovers that end trading are
+  under-counted; tax and the holder's own entry price are not modelled.

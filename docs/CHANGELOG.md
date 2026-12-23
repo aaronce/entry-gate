@@ -43,3 +43,4 @@
 - 2026-12-23 — Study S-N run (`docs/replays/2026-12-23-signals-n.md`): fail; the LightGBM dip forecast was worse than a constant and the median arm reached no hurdle.
 - 2026-12-23 — Study S-O registered (design.md §9) before any fit: LightGBM entry ranking, 1 arm.
 - 2026-12-23 — Study S-O run (`docs/replays/2026-12-23-signals-o.md`): fail; picks beat non-picks below the hurdle and did no better than a volatility ranking from 2023.
+- 2026-12-23 — Study S-P registered (design.md §9) before any outcome: three sell-into-SPY rules, 3 arms.
